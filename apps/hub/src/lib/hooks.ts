@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   query,
   type DocumentData,
@@ -81,4 +82,116 @@ export function useCollection<T>(
   }, [q, path]);
 
   return state;
+}
+
+/** Sayfalı listelerde bir "sayfa"nın varsayılan kayıt sayısı. */
+export const DEFAULT_PAGE_SIZE = 25;
+
+/**
+ * Sayfalı canlı liste sorgusu: görünen pencere (sayfa × boyut) + 1 kayıt.
+ * Fazladan okunan tek kayıt yalnızca "devamı var mı?" sorusunu yanıtlar.
+ * Kısıtlar sıralamayı (`orderBy`) belirlemelidir; `limit` bu fonksiyon tarafından eklenir.
+ */
+export function pagedQuery(
+  path: string,
+  constraints: QueryConstraint[],
+  pages: number,
+  pageSize: number = DEFAULT_PAGE_SIZE,
+): Query<DocumentData> {
+  if (constraints.some((c) => c.type === 'limit' || c.type === 'limitToLast')) {
+    throw new Error('pagedQuery: limit kısıtı verilmez; pencereyi sayfa sayısı belirler.');
+  }
+  return query(collection(db, path), ...constraints, limit(windowSize(pages, pageSize) + 1));
+}
+
+/** Sorgudan dönen kayıtları görünen pencereye kırpar ve devamı olup olmadığını söyler. */
+export function pageWindow<T>(docs: T[], pages: number, pageSize: number = DEFAULT_PAGE_SIZE): { items: T[]; hasMore: boolean } {
+  const size = windowSize(pages, pageSize);
+  return { items: docs.slice(0, size), hasMore: docs.length > size };
+}
+
+function windowSize(pages: number, pageSize: number): number {
+  return Math.max(1, Math.floor(pages)) * Math.max(1, Math.floor(pageSize));
+}
+
+export interface PagedState<T> extends State<WithId<T>[]> {
+  /** Sunucuda gösterilenden fazla kayıt var. */
+  hasMore: boolean;
+  /** Bir sonraki sayfa yükleniyor; o sırada önceki kayıtlar gösterilmeye devam eder. */
+  loadingMore: boolean;
+  /** Pencereyi bir sayfa büyütür. Devamı yoksa veya yükleme sürüyorsa bir şey yapmaz. */
+  loadMore: () => void;
+}
+
+/**
+ * `useCollection`'ın sayfalı karşılığı: ilk `pageSize` kaydı canlı dinler,
+ * `loadMore` pencereyi bir sayfa büyütür ve tüm pencere canlı kalır.
+ *
+ * Neden pencere büyütülüyor: eski sayfaları tek seferlik okumak, listenin başına
+ * kayıt eklenince sayfa sınırındaki kaydı kaybettirir. Bedeli, her `loadMore`
+ * çağrısında pencerenin tamamının yeniden okunmasıdır (25 + 50 + 75 ...).
+ * Yol (path) veya `key` değişince pencere ilk sayfaya döner.
+ */
+export function usePagedCollection<T>(
+  path: string | null,
+  constraints: QueryConstraint[] = [],
+  key = '',
+  pageSize: number = DEFAULT_PAGE_SIZE,
+): PagedState<T> {
+  const scope = `${path ?? ''}|${key}|${pageSize}`;
+  const [paging, setPaging] = useState({ scope, pages: 1 });
+  const pages = paging.scope === scope ? paging.pages : 1;
+  const [snapshot, setSnapshot] = useState<{
+    scope: string;
+    pages: number;
+    items: WithId<T>[];
+    hasMore: boolean;
+    error: Error | null;
+  } | null>(null);
+
+  const q = useMemo<Query<DocumentData> | null>(
+    () => (path ? pagedQuery(path, constraints, pages, pageSize) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [path, key, pages, pageSize],
+  );
+
+  useEffect(() => {
+    if (!q) {
+      setSnapshot(null);
+      return;
+    }
+    return onSnapshot(
+      q,
+      (snap) => {
+        const visible = pageWindow(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as T) }) as WithId<T>),
+          pages,
+          pageSize,
+        );
+        setSnapshot({ scope, pages, items: visible.items, hasMore: visible.hasMore, error: null });
+      },
+      (error) => {
+        console.error(path, error);
+        setSnapshot({ scope, pages, items: [], hasMore: false, error });
+      },
+    );
+  }, [q, scope, pages, pageSize, path]);
+
+  const current = snapshot && snapshot.scope === scope ? snapshot : null;
+  const loadingMore = !!current && current.pages < pages;
+  const hasMore = !!current && current.hasMore && !loadingMore;
+
+  const loadMore = useCallback(() => {
+    if (!hasMore) return;
+    setPaging((p) => ({ scope, pages: (p.scope === scope ? p.pages : 1) + 1 }));
+  }, [hasMore, scope]);
+
+  return {
+    data: current?.items ?? [],
+    loading: !!path && !current,
+    error: current?.error ?? null,
+    hasMore,
+    loadingMore,
+    loadMore,
+  };
 }

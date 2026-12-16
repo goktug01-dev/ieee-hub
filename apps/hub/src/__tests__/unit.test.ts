@@ -1,7 +1,8 @@
-import { Timestamp } from 'firebase/firestore';
+import { Timestamp, limit, orderBy } from 'firebase/firestore';
 import PizZip from 'pizzip';
 import { describe, expect, it } from 'vitest';
 import { computeAccess } from '../lib/access';
+import { pageWindow, pagedQuery } from '../lib/hooks';
 import { DEFAULT_BUILDER, appendVerificationStamp, buildDocxFromSpec, inspectDocx, renderDocx } from '../lib/docx';
 import { maskName, slugify } from '../lib/format';
 import { approvedEventsIcs, isApprovedCalendarEvent, vtoolsMissingFields, vtoolsPreparationRow } from '../lib/eventExports';
@@ -421,5 +422,29 @@ describe('oda rezervasyonu', () => {
     expect(check('2026-11-04', 20, 22)).toBeNull(); // 29 gün sonrası
     expect(check('2026-11-05', 20, 22)).toMatch(/30 gün/);
     expect(check('2026-10-07', 20, 22, { ...room, active: false })).toMatch(/kapalı/);
+  });
+});
+
+describe('sayfalı liste penceresi', () => {
+  const docs = Array.from({ length: 7 }, (_, i) => i);
+
+  it('pencere sayfa × boyut kadar kayıt gösterir, fazlası "devamı var" demektir', () => {
+    expect(pageWindow(docs, 1, 3)).toEqual({ items: [0, 1, 2], hasMore: true });
+    expect(pageWindow(docs, 2, 3)).toEqual({ items: [0, 1, 2, 3, 4, 5], hasMore: true });
+    expect(pageWindow(docs, 3, 3)).toEqual({ items: docs, hasMore: false });
+  });
+
+  it('tam pencere kadar kayıt varsa devamı yoktur', () => {
+    expect(pageWindow(docs.slice(0, 6), 2, 3)).toEqual({ items: [0, 1, 2, 3, 4, 5], hasMore: false });
+    expect(pageWindow([], 1, 25)).toEqual({ items: [], hasMore: false });
+  });
+
+  it('geçersiz sayfa/boyut en az 1 kayda yuvarlanır', () => {
+    expect(pageWindow(docs, 0, 0)).toEqual({ items: [0], hasMore: true });
+  });
+
+  it('limit kısıtını pencereye bırakır', () => {
+    expect(() => pagedQuery('feedback', [orderBy('at', 'desc'), limit(5)], 1)).toThrow(/limit/);
+    expect(() => pagedQuery('feedback', [orderBy('at', 'desc')], 1)).not.toThrow();
   });
 });

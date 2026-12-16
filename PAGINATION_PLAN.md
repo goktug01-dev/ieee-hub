@@ -25,6 +25,13 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 ## Faz 1 – Altyapı (küçük, düşük risk)
 
+> **Durum (2026-12-17): uygulandı, `feat/sayfalama` dalında.**
+> - `hooks.ts` içine `usePagedCollection`, `pagedQuery` ve `pageWindow` eklendi.
+> - "Daha fazla yükle" mevcut yaklaşımda sonraki sayfayı ayrıca okumuyor, canlı pencereyi büyütüyor (25 → 50 → 75). Böylece listenin başına kayıt eklendiğinde sayfa sınırındaki kayıt kaybolmuyor. Bedeli: her tıklamada pencerenin tamamı yeniden okunuyor.
+> - Testler: birim testleri (`pageWindow`, `limit` koruması) ve gerçek kurallarla emülatör testi (`feedback` üzerinde kural filtresi + `limit`).
+> - Hook henüz hiçbir sayfada kullanılmıyor. Bu yüzden tarayıcıda denenmedi; tarayıcı denemesi Faz 2'de ilk sayfa bağlandığında yapılacak.
+> - İndeks eklenmedi: yeni bir sorgu birleşimi henüz yok. Gereken indeksler Faz 2'de, sayfa bağlanırken eklenecek.
+
 - `hooks.ts` içine yeni bir `usePagedCollection` hook'u eklenir:
   - İlk sayfayı (örneğin 25 kayıt) canlı dinler.
   - "Daha fazla yükle" düğmesi `startAfter` ile sonraki sayfayı getirir.

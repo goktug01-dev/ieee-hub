@@ -3,11 +3,12 @@
  * Çalıştırma: npm run test:e2e (kök dizinde)
  */
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
-import { doc, getDoc, getDocs, collection, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { addDoc, doc, getDoc, getDocs, collection, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import PizZip from 'pizzip';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { auth, db } from '../firebase';
 import { createAssignments } from '../lib/assignments';
+import { pageWindow, pagedQuery } from '../lib/hooks';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
 import {
@@ -109,6 +110,31 @@ run('uçtan uca dilekçe akışı', () => {
     expect(res.failed).toEqual([]);
     const acc = (await getDoc(doc(db, 'access', uids.cs))).data() as Access;
     expect(acc.tokens).toEqual(expect.arrayContaining(['role:cs__birim-baskani', 'unit:cs']));
+  });
+
+  it('sayfalı liste: kural filtresiyle pencere büyür, sıra korunur, son sayfada devamı yoktur', async () => {
+    await as('uye');
+    for (let i = 1; i <= 5; i++) {
+      await addDoc(collection(db, 'feedback'), {
+        byUid: uids.uye,
+        byName: 'Can Üye',
+        page: '/test',
+        category: 'oneri',
+        text: `Geri bildirim ${i}`,
+        status: 'open',
+        at: serverTimestamp(),
+      });
+    }
+    const mine = [where('byUid', '==', uids.uye), orderBy('at', 'desc')];
+    const read = async (pages: number) =>
+      pageWindow((await getDocs(pagedQuery('feedback', mine, pages, 2))).docs.map((d) => d.data().text as string), pages, 2);
+
+    expect(await read(1)).toEqual({ items: ['Geri bildirim 5', 'Geri bildirim 4'], hasMore: true });
+    expect(await read(2)).toEqual({ items: ['Geri bildirim 5', 'Geri bildirim 4', 'Geri bildirim 3', 'Geri bildirim 2'], hasMore: true });
+    expect((await read(3)).hasMore).toBe(false);
+    expect((await read(3)).items).toHaveLength(5);
+    // Kural filtresi olmadan aynı sayfalı sorgu reddedilir (limit yetki aşmaz).
+    await expect(getDocs(pagedQuery('feedback', [orderBy('at', 'desc')], 1, 2))).rejects.toThrow();
   });
 
   let petitionId = '';
