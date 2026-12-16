@@ -42,6 +42,12 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
+> **Durum (2026-12-17): `AssignmentsPage` bağlandı (commit'lenmedi).**
+> - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
+> - "Erişimleri yenile" tüm atamaları yalnız tıklama anında okur.
+> - `assignments` için 5 indeks eklendi (alan + `createdAt` birleştirmesi). Emülatör indeksleri denetlemez; canlıda dağıtımdan sonra filtreler ayrıca denenmeli.
+> - Öğrenilen ders: liste filtreleri istemcideyse sayfalamadan önce sunucuya taşınmalı. Aksi halde yüklenmemiş kayıtlar filtrede görünmez.
+
 | Dosya | Okunan koleksiyon |
 |---|---|
 | `pages/admin/AssignmentsPage.tsx:29` | `assignments` |

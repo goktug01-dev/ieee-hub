@@ -479,6 +479,7 @@ export const MANUAL: ManualSection[] = [
       'Başlangıç ve (gerekirse) bitiş tarihini ve karar notunu (örn. “YK kararı 2026/14”) girin.',
       'Yeni başkan atanırken “Bu roldeki mevcut görevlileri sonlandır” seçeneğiyle eski görevlinin görevini aynı anda bitirin.',
       'Biten görevleri “Görevi sonlandır” ile kapatın. Yetki görünümünde tutarsızlık varsa “Erişimleri yenile” deyin.',
+      'Liste en yeni 25 kayıtla açılır; eski kayıtlar için listenin altındaki “Daha fazla yükle” düğmesini kullanın. Dönem, birim, rol ve durum filtreleri tüm kayıtlarda çalışır; “Ara…” kutusu yalnız yüklenmiş kayıtlarda arar.',
     ],
     tips: ['Yönetim yetkisi içeren rol atamaları denetim kaydına yazılır.'],
   },

@@ -131,6 +131,8 @@ export interface PagedState<T> extends State<WithId<T>[]> {
  * kayıt eklenince sayfa sınırındaki kaydı kaybettirir. Bedeli, her `loadMore`
  * çağrısında pencerenin tamamının yeniden okunmasıdır (25 + 50 + 75 ...).
  * Yol (path) veya `key` değişince pencere ilk sayfaya döner.
+ * Büyütülen pencere sunucu yanıtıyla gösterilir; çevrim dışıyken `loadingMore` sürer
+ * ve önceki kayıtlar görünür kalır.
  */
 export function usePagedCollection<T>(
   path: string | null,
@@ -162,7 +164,12 @@ export function usePagedCollection<T>(
     }
     return onSnapshot(
       q,
+      // Önbellekten sunucuya geçiş yalnız meta veriyi değiştirebilir; o olayı da almak gerekir.
+      { includeMetadataChanges: true },
       (snap) => {
+        // Büyütülen pencerede önbellek, yalnız önceden okunmuş kayıtları içeren eksik bir ara sonuç verir.
+        // Onu göstermek "devamı yok" sanılmasına yol açar; önceki pencere görünürken sunucu yanıtı beklenir.
+        if (pages > 1 && snap.metadata.fromCache) return;
         const visible = pageWindow(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as T) }) as WithId<T>),
           pages,

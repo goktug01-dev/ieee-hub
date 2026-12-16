@@ -3,15 +3,16 @@ import { ActionIcon, Badge, Button, Group, Menu, Select, Stack, Table, Text, Tex
 import { useDisclosure } from '@mantine/hooks';
 import { modals } from '@mantine/modals';
 import { IconDots, IconPlus, IconRefresh, IconSearch, IconUserOff } from '@tabler/icons-react';
-import { orderBy } from 'firebase/firestore';
+import { collection, getDocs, orderBy, where, type QueryConstraint } from 'firebase/firestore';
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { AssignmentModal } from '../../components/AssignmentModal';
 import { EmptyState, ErrorAlert, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { db } from '../../firebase';
 import { rebuildAccessMany } from '../../lib/access';
 import { endAssignments } from '../../lib/assignments';
 import { fmtDate } from '../../lib/format';
-import { useCollection } from '../../lib/hooks';
+import { usePagedCollection } from '../../lib/hooks';
 import { useOrg } from '../../lib/org';
 import type { Assignment } from '../../lib/types';
 
@@ -26,19 +27,21 @@ export function AssignmentsPage() {
   const [status, setStatus] = useState<string | null>('active');
   const [busy, setBusy] = useState(false);
 
-  const all = useCollection<Assignment>('assignments', [orderBy('createdAt', 'desc')], 'all-asg');
+  // Dönem/birim/rol/durum filtreleri sunucuda uygulanır; böylece sayfalama kayıt kaçırmaz.
+  const constraints: QueryConstraint[] = [
+    ...(status ? [where('status', '==', status)] : []),
+    ...(term ? [where('termId', '==', term)] : []),
+    ...(unit ? [where('unitId', '==', unit)] : []),
+    ...(role ? [where('roleId', '==', role)] : []),
+    orderBy('createdAt', 'desc'),
+  ];
+  const all = usePagedCollection<Assignment>('assignments', constraints, `asg|${status}|${term}|${unit}|${role}`);
 
+  // Metin araması yalnız yüklenmiş kayıtlarda çalışır (Firestore alt metin araması yapmaz).
   const rows = useMemo(() => {
     const s = q.toLocaleLowerCase('tr');
-    return all.data.filter(
-      (a) =>
-        (!term || a.termId === term) &&
-        (!unit || a.unitId === unit) &&
-        (!role || a.roleId === role) &&
-        (!status || a.status === status) &&
-        (!s || `${a.memberName} ${a.roleName} ${a.unitName}`.toLocaleLowerCase('tr').includes(s)),
-    );
-  }, [all.data, q, term, unit, role, status]);
+    return s ? all.data.filter((a) => `${a.memberName} ${a.roleName} ${a.unitName}`.toLocaleLowerCase('tr').includes(s)) : all.data;
+  }, [all.data, q]);
 
   const end = (a: Assignment & { id: string }) =>
     modals.openConfirmModal({
@@ -64,7 +67,9 @@ export function AssignmentsPage() {
   const rebuildAll = async () => {
     setBusy(true);
     try {
-      const uids = new Set(all.data.map((a) => a.uid));
+      // Liste sayfalı olduğundan tüm atamalar yalnız bu açık işlemde tek seferlik okunur.
+      const snap = await getDocs(collection(db, 'assignments'));
+      const uids = new Set(snap.docs.map((d) => (d.data() as Assignment).uid));
       const res = await rebuildAccessMany(uids);
       notifySuccess(`${res.ok} kişinin erişimi yeniden hesaplandı${res.failed.length ? `, ${res.failed.length} başarısız` : ''}.`);
     } catch (e) {
@@ -113,9 +118,10 @@ export function AssignmentsPage() {
       <ErrorAlert error={all.error} />
       {all.loading ? (
         <SectionLoader />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && !all.hasMore ? (
         <EmptyState title="Atama bulunamadı" action={<Button variant="light" size="xs" onClick={open}>Görev ata</Button>} />
       ) : (
+        <>
         <Table.ScrollContainer minWidth={820}>
           <Table highlightOnHover verticalSpacing="sm">
             <Table.Thead>
@@ -178,6 +184,18 @@ export function AssignmentsPage() {
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+        <Group justify="space-between" wrap="wrap">
+          <Text size="sm" c="dimmed">
+            {all.data.length} kayıt yüklendi{q ? `, ${rows.length} kayıt aramayla eşleşti` : ''}
+            {all.hasMore ? '; daha eski kayıtlar var.' : '.'}
+          </Text>
+          {(all.hasMore || all.loadingMore) && (
+            <Button variant="default" size="xs" onClick={all.loadMore} loading={all.loadingMore}>
+              Daha fazla yükle
+            </Button>
+          )}
+        </Group>
+        </>
       )}
       <AssignmentModal opened={opened} onClose={close} />
     </Stack>

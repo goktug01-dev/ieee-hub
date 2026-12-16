@@ -129,10 +129,13 @@ run('uçtan uca dilekçe akışı', () => {
     const read = async (pages: number) =>
       pageWindow((await getDocs(pagedQuery('feedback', mine, pages, 2))).docs.map((d) => d.data().text as string), pages, 2);
 
-    expect(await read(1)).toEqual({ items: ['Geri bildirim 5', 'Geri bildirim 4'], hasMore: true });
-    expect(await read(2)).toEqual({ items: ['Geri bildirim 5', 'Geri bildirim 4', 'Geri bildirim 3', 'Geri bildirim 2'], hasMore: true });
-    expect((await read(3)).hasMore).toBe(false);
-    expect((await read(3)).items).toHaveLength(5);
+    // Art arda yazılan kayıtların sunucu zamanı eşit olabilir; Firestore eşitleri belge kimliğiyle sıralar.
+    // Bu yüzden sabit bir sıra yerine her pencerenin tam sıralı sonucun başı olduğu doğrulanır.
+    const full = await read(3);
+    expect(full.hasMore).toBe(false);
+    expect([...full.items].sort()).toEqual(['Geri bildirim 1', 'Geri bildirim 2', 'Geri bildirim 3', 'Geri bildirim 4', 'Geri bildirim 5']);
+    expect(await read(1)).toEqual({ items: full.items.slice(0, 2), hasMore: true });
+    expect(await read(2)).toEqual({ items: full.items.slice(0, 4), hasMore: true });
     // Kural filtresi olmadan aynı sayfalı sorgu reddedilir (limit yetki aşmaz).
     await expect(getDocs(pagedQuery('feedback', [orderBy('at', 'desc')], 1, 2))).rejects.toThrow();
   });
