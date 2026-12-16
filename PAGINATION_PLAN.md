@@ -1,0 +1,89 @@
+# Sayfalama ve okuma sınırlama yol haritası
+
+Durum: **Plan, henüz uygulanmadı.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
+
+## Neden
+
+Hub, Firebase Spark planında çalışıyor ve bu plan **günde en fazla 50.000 doküman okumaya** izin veriyor. Canlı listeler `apps/hub/src/lib/hooks.ts` içindeki `useCollection()` ile okunuyor. Bu hook, verilen sorgunun bulduğu bütün dokümanları getiriyor; sorguda `limit` yoksa bu, koleksiyonun tamamı demek. Veri dönemler boyunca birikiyor. Bu yüzden her sayfa açılışı tüm tarihçeyi okumaya başlayacak ve kota sessizce dolacak; o noktada uygulama hata vermeden çalışmaz hâle gelir.
+
+## Mevcut durum
+
+`useCollection()` kodda 127 yerde çağrılıyor (graphify çağrı grafiği ve kaynak taraması ile sayıldı):
+
+| Durum | Sayı | Değerlendirme |
+|---|---|---|
+| `limit` ile sınırlı | 6 | Sorun yok |
+| `where` ile filtreli | 66 | Çoğu kişiye ya da birime özel; büyüme yavaş |
+| **Koleksiyonun tamamını okuyor** | **55** | Asıl risk |
+
+En ağır iki nokta:
+
+1. **`apps/hub/src/pages/StatutoryPage.tsx:46` – `ObligationPanel`:** 9 koleksiyonun tamamını canlı okuyor: `events`, `assignments`, `meetings`, `projects`, `reports`, `handovers`, `assets`, `members`, `inventory`.
+2. **`apps/hub/src/pages/reports/ReportsPage.tsx:44-53`:** 7 koleksiyonun tamamını okuyor: `tasks`, `events`, `petitions`, `contentRequests`, `sponsors`, `budgets`, `members`.
+
+Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazla yükle" düğmesi burada çözüm değil; okunan veriyi tarihe veya döneme göre daraltmak gerekiyor.
+
+## Faz 1 – Altyapı (küçük, düşük risk)
+
+- `hooks.ts` içine yeni bir `usePagedCollection` hook'u eklenir:
+  - İlk sayfayı (örneğin 25 kayıt) canlı dinler.
+  - "Daha fazla yükle" düğmesi `startAfter` ile sonraki sayfayı getirir.
+- Mevcut `useCollection` değişmeden kalır, böylece 127 çağrı noktası etkilenmez.
+- Yeni `where` + `orderBy` birleşimleri için gereken indeksler `firebase/firestore.indexes.json` dosyasına eklenir.
+
+## Faz 2 – Liste sayfalarına sayfalama
+
+Kullanıcının göz gezdirdiği listeler:
+
+| Dosya | Okunan koleksiyon |
+|---|---|
+| `pages/admin/AssignmentsPage.tsx:29` | `assignments` |
+| `pages/admin/MembersPage.tsx:33` | `members` |
+| `pages/events/EventsPage.tsx:32` | `events` |
+| `pages/content/ContentPage.tsx:51` | `contentRequests` |
+| `pages/assets/AssetsPage.tsx:47` | `assets` |
+| `pages/admin/ElectionsPage.tsx:29` | `elections` |
+| `pages/admin/EventRestrictionsPage.tsx:19` | `eventRestrictions` |
+| `pages/SecretaryLedgerPage.tsx:36` | `secretaryLedger` |
+| `pages/HandoverPage.tsx:33` | `handovers` (yönetici görünümü) |
+| `pages/reports/ReportsPage.tsx:678` | `reports` (rapor arşivi) |
+| `pages/HelpPage.tsx:275` | `feedback` |
+| `pages/boards/BoardsPage.tsx:258` | `boardDecisions` (yönetici görünümü) |
+| `pages/ActorPage.tsx:17` | `eventPointRequests` (önce durum filtresi eklenir, sonra sayfalanır) |
+
+## Faz 3 – Toplu hesaplama yapan sayfaları daraltma (en büyük kazanç)
+
+- **`ObligationPanel` ve `ReportsPage`:**
+  - Okuma, seçilen dönemin tarih aralığıyla sınırlanır.
+  - Yalnız sayı gereken yerlerde `getCountFromServer` kullanılır. Bu sayım sorgusu Spark'ta 1.000 kayıt başına 1 okuma sayılır.
+- **`pages/admin/RolesPage.tsx:43` ve `components/StatutorySetupPanel.tsx:30`:** `assignments` koleksiyonunun tamamı yerine yalnız `status == 'active'` olan atamalar okunur.
+- **`pages/ActorPage.tsx:18`:** `events` koleksiyonunun tamamı yerine yalnız bekleyen puan taleplerine ait etkinlikler okunur.
+
+Not: `RolesPage` ve `ActorPage` değişiklikleri küçük olduğu için Faz 1 ile aynı dalda yapılabilir. `ObligationPanel` ve `ReportsPage` hesap mantığını etkilediği için ayrı bir dalda ele alınmalıdır.
+
+## Faz 4 – Açılır listeler ve filtreli okumaların ince ayarı
+
+- **Etkinlik seçim kutuları:** yalnız aktif dönemin etkinliklerini gösterir.
+  - `pages/content/ContentPage.tsx:179`
+  - `pages/finance/BudgetsPage.tsx:180`
+  - `pages/admin/EventRestrictionsPage.tsx:20`
+- **Kişinin görevleri:** bugün biten görevler de okunuyor. Durum filtresi eklenir.
+  - `pages/DashboardPage.tsx:64`
+  - `pages/work/TasksPage.tsx:107`
+- **Birim bazlı okumalar:** `assignments`, `projects`, `events` ve `tasks` dönemler boyunca birikiyor. Durum veya dönem filtresi eklenir.
+  - `components/UnitOverview.tsx:29-33`
+
+## Kapsam dışı
+
+- **Küçük yapılandırma koleksiyonları:** `units`, `roles`, `terms`, `rooms`, `activityYears`, `petitionTemplates`.
+- **Tek kayda bağlı alt koleksiyonlar:** oy pusulaları, görev yorumları, etkinlik katılımcıları, şablon sürümleri.
+
+Bunların hiçbiri sınırsız büyümüyor.
+
+## Her fazda uyulacak kurallar
+
+- **Kurallar değişmez.** Okuma kuralının belirli filtreler istediği sorgularda (örneğin `visibleTo`) `limit` eklemenin kurallarla çakışmadığı `npm run test:e2e` ile doğrulanır.
+- **Testler:** her faz sonunda `npm run typecheck`, `npm test`, `npm run test:e2e` ve `npm run smoke` çalıştırılır.
+- **Kullanma kılavuzu:** "Daha fazla yükle" düğmesi veya dönem filtresi eklenen ekranlar için `apps/hub/src/lib/manual.ts` aynı commit'te güncellenir.
+- **ADR:** dönem bazlı okuma politikası yeni bir mimari karar olduğu için kısa bir ADR yazılır (`docs/adr/_sablon.md`).
+- **Git:** her faz ayrı dalda yapılır ve PR ile `main`'e alınır.
