@@ -31,16 +31,15 @@ import { PERMISSIONS, PERMISSION_MAP, type PermissionId } from '../../lib/permis
 import type { Role, RoleScope, WithId } from '../../lib/types';
 import { DEFAULT_ROLES } from '../../lib/setup';
 import { useAuth } from '../../auth/AuthContext';
-import { useCollection } from '../../lib/hooks';
 import { sameNamedRoles } from '../../lib/roleCatalog';
-import type { Assignment } from '../../lib/types';
+import { useActiveAssignments } from '../../lib/useBoards';
 
 const EMPTY: Role = { name: '', scope: 'unit', description: '', permissions: [], active: true, order: 20 };
 
 export function RolesPage() {
   const { roles, loading } = useOrg();
   const { can } = useAuth();
-  const assignments = useCollection<Assignment>('assignments', [], 'role-catalog-assignments');
+  const assignments = useActiveAssignments();
   const [editing, setEditing] = useState<{ id: string | null; data: Role } | null>(null);
   const [busy, setBusy] = useState(false);
   const [queryText, setQueryText] = useState('');

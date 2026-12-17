@@ -5,11 +5,11 @@ import { Link } from 'react-router';
 import { db } from '../firebase';
 import { initialStatutoryPolicy, publishStatutoryPolicy, reserveAllocation } from '../lib/statutory';
 import type { StatutoryPolicy } from '../lib/statutoryTypes';
-import type { Assignment, Role } from '../lib/types';
-import { useCollection } from '../lib/hooks';
+import type { Role } from '../lib/types';
 import { useOrg } from '../lib/org';
 import { DEFAULT_ROLES } from '../lib/setup';
 import { STATUTORY_LIMIT_LABELS, STATUTORY_ROLE_LABELS, statutoryRoleChoices, validHolidayDates } from '../lib/statutorySetup';
+import { useActiveAssignments } from '../lib/useBoards';
 import { ErrorAlert, notifyError, notifySuccess } from './ui';
 
 export const STATUTORY_ROLES: Record<string,Role> = {
@@ -27,7 +27,7 @@ export const STATUTORY_ROLES: Record<string,Role> = {
 
 export function StatutorySetupPanel({policy}:{policy:StatutoryPolicy|null}) {
   const { roles, units, loading } = useOrg();
-  const assignments = useCollection<Assignment>('assignments');
+  const assignments = useActiveAssignments();
   const [draft,setDraft]=useState<Omit<StatutoryPolicy,'publishedBy'|'publishedAt'>>(()=>policy?{name:policy.name,roles:policy.roles,holidays:policy.holidays,flows:policy.flows,limits:policy.limits}:initialStatutoryPolicy());
   const [holidayText, setHolidayText] = useState(()=>draft.holidays.join('\n'));
   const [busy,setBusy]=useState(false),[carryover,setCarryover]=useState<number|string>(0);

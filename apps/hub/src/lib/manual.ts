@@ -91,7 +91,7 @@ export const MANUAL: ManualSection[] = [
     summary: 'Tüzükteki kararlar makam imzaları, kurul oylamaları ve değişmez işlem geçmişiyle takip edilir. Süre uyarıları kendi başına karar oluşturmaz.',
     steps: [
       'İlk kurulumda organizasyon yöneticisi makam rol eşlemelerini, kurul koltuklarını, resmî tatilleri ve süreleri kontrol ederek süreç politikasını yayımlar. Açık dosyalar oluşturulduğu sürüme bağlı kalır.',
-      'Kurulumda her makam için listeden rol seçin. Aynı adlı kayıtları rol anahtarı ve altında gösterilen aktif görevlilerle ayırt edin. Eksik tüzük rollerini ekle mevcut aynı adlı kaydı değiştirmez veya çoğaltmaz; görevli atamaz. Eksik/pasif rol eşlemesi düzeltilmeden yayımlama açılmaz.',
+      'Kurulumda her makam için listeden rol seçin. Aynı adlı kayıtları rol anahtarı ve altında gösterilen aktif görevlilerle ayırt edin; sonlandırılmış, süresi dolmuş veya henüz başlamamış görevler burada sayılmaz. Eksik tüzük rollerini ekle mevcut aynı adlı kaydı değiştirmez veya çoğaltmaz; görevli atamaz. Eksik/pasif rol eşlemesi düzeltilmeden yayımlama açılmaz.',
       'Görev atamalarını aç ve Kurul ayarlarını aç bağlantıları ayrı sekmede açılır. Kurul koltukları otomatik değiştirilmez. Aktif görevlisi olmayan makamda bekleyen imza ilerlemez; ilgili resmî görev ayrıca atanmalıdır.',
       'İş günü takvimine tam gün resmî tatilleri YYYY-MM-DD olarak girin. Yarım gün desteği yoktur. Süre ve oranlar ile aşama süreleri açılır bölümlerdedir; aşama süresi 0 ise süre sınırı hesaplanmaz, onay zorunluluğu sürer. Fon hesaplayıcısı kasa kaydı oluşturmaz.',
       'Eşlemeleri gözden geçir ve yayımla ile makamları son kez inceleyip Tüzük süreç politikasını yayımla düğmesine basın. Bu işlem bütçe ve bazı seçim/görev işlemlerinde tüzük kontrollerini etkinleştirir; kişi ataması veya tüzük metni yayını yapmaz.',
@@ -526,7 +526,7 @@ export const MANUAL: ManualSection[] = [
       'Komiteler ve birimler sayfasında birim ekleyin: ad, kısa kod (evrak ve raporlarda görünür), tür, üst birim ve sıra.',
       'Kullanılmayan birimi “Aktif” işaretini kaldırarak pasifleştirin.',
       'Roller ve yetkiler sayfasında rolün adını, açıklamasını ve yetkilerini düzenleyin.',
-      'Rol ara, Pasifleri göster ve Aynı adlı kayıtlar filtreleriyle listeyi daraltın. Kartlarda aktif atamalar ve görevliler görünür; yetkileri görmek için yetki düğmesini açın. Kol geneli ve komite kapsamları ayrı değerlendirilir.',
+      'Rol ara, Pasifleri göster ve Aynı adlı kayıtlar filtreleriyle listeyi daraltın. Kartlarda yalnız yürürlükteki atamalar ve görevliler görünür; sonlandırılmış görevler için Rol ve makam atamaları sayfasına bakın. Yetkileri görmek için yetki düğmesini açın. Kol geneli ve komite kapsamları ayrı değerlendirilir.',
       'Aynı adlı farklı kayıtların kimlikleri seçim kutularında da görünür. Aynı ad/kapsamda yeni kopya oluşturmak yerine mevcut rolü kullanın. Mevcut kayıtlar atamalar ve şablon bağlantıları incelenmeden birleştirilmez.',
     ],
     tips: ['Dilekçe onay zincirleri rollere göre kurulduğundan rol değişikliği onay akışlarını etkiler.'],

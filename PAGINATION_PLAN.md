@@ -1,6 +1,6 @@
 # Sayfalama ve okuma sınırlama yol haritası
 
-Durum: **Faz 1 ve Faz 2 uygulandı (`feat/sayfalama` dalı); Faz 3 ve 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
+Durum: **Faz 1 ve Faz 2 uygulandı, Faz 3 sürüyor (`feat/sayfalama` dalı); Faz 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
 
 ## Neden
 
@@ -119,10 +119,18 @@ Kullanıcının göz gezdirdiği listeler:
 
 ## Faz 3 – Toplu hesaplama yapan sayfaları daraltma (en büyük kazanç)
 
+> **Durum (2026-12-17): kısmen uygulandı, `feat/sayfalama` dalında.** Biten: `RolesPage`, `StatutorySetupPanel`, `ActorPage`. Kalan: `ObligationPanel` ve `ReportsPage`.
+>
+> `RolesPage` ve `StatutorySetupPanel`:
+> - İkisi de mevcut ortak `useActiveAssignments()` hook'unu kullanır (`status == 'active'`). Yeni indeks ve kural gerekmedi.
+> - Görünen sonuç değişmedi: iki ekran da sonlandırılmış atamaları zaten istemcide eliyordu. Başlangıç ve bitiş zamanı denetimi istemcide kalır, çünkü süresi dolan kayıt sonlandırılana kadar `active` durumundadır.
+> - Sayfalama eklenmedi: kartlardaki görevli sayısı ve makam seçimi için aktif atamaların tamamı gerekir.
+> - `npm run smoke:statutory` sonlandırılmış, süresi dolmuş, başlamamış ve sayfa açıkken sonlandırılan atamaları iki ekranda sınar.
+
 - **`ObligationPanel` ve `ReportsPage`:**
   - Okuma, seçilen dönemin tarih aralığıyla sınırlanır.
   - Yalnız sayı gereken yerlerde `getCountFromServer` kullanılır. Bu sayım sorgusu Spark'ta 1.000 kayıt başına 1 okuma sayılır.
-- **`pages/admin/RolesPage.tsx:43` ve `components/StatutorySetupPanel.tsx:30`:** `assignments` koleksiyonunun tamamı yerine yalnız `status == 'active'` olan atamalar okunur.
+- **`pages/admin/RolesPage.tsx:43` ve `components/StatutorySetupPanel.tsx:30`:** `assignments` koleksiyonunun tamamı yerine yalnız `status == 'active'` olan atamalar okunur. *(Yapıldı.)*
 - **`pages/ActorPage.tsx:18`:** `events` koleksiyonunun tamamı yerine yalnız bekleyen puan taleplerine ait etkinlikler okunur. *(Faz 2 ile birlikte yapıldı.)*
 
 Not: `RolesPage` ve `ActorPage` değişiklikleri küçük olduğu için Faz 1 ile aynı dalda yapılabilir. `ObligationPanel` ve `ReportsPage` hesap mantığını etkilediği için ayrı bir dalda ele alınmalıdır.
