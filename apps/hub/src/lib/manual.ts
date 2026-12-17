@@ -296,6 +296,7 @@ export const MANUAL: ManualSection[] = [
       'Süren işler, takvim, hesaplar ve erişimler, bütçe, dosyalar, paydaşlar ve öneriler bölümlerini doldurup “Kaydet” deyin.',
       'Hazır olduğunda “Teslim et” deyin.',
       'Size devredilen paketler “Bana devredilenler” sekmesindedir; okuyup “Kabul et” veya eksikse not yazarak “Eksik, geri gönder” deyin.',
+      'Devir yöneticileri “Tüm paketler” sekmesinde son güncellenen 25 paketi görür; eskiler “Daha fazla yükle” ile gelir. İnceleme bekleyen paketler eski olsa da listededir.',
     ],
     tips: ['Pakete şifre ve kişisel telefon yazmayın; hesap erişimleri Dijital sistem envanteri üzerinden devredilir.'],
   },
@@ -566,6 +567,7 @@ export const MANUAL: ManualSection[] = [
     steps: [
       '“Haftalık operasyon” ve “Aylık yönetim” sekmelerinden görev, etkinlik, dilekçe, sponsor ve bütçe özetlerini inceleyin.',
       'Resmî kayıt için raporda “Arşive kaydet” deyin; taslak rapor “Arşiv” sekmesinde onaya sunulur.',
+      '“Arşiv” en yeni 25 raporla açılır; eskiler için “Daha fazla yükle” deyin. Onay yetkiniz varsa onay bekleyen taslaklar eski olsa da listededir.',
       '“Dilekçe metrikleri” onay sürelerini, “Veri kalitesi” eksik kayıtları, “Devir ve onaycılar” onaycısı olmayan adımları, “vTools” bildirilecek etkinlikleri gösterir.',
     ],
     tips: ['Dönem başında “Devir ve onaycılar” sekmesini kontrol edin; onaycısı olmayan dilekçe adımı süreçleri kilitler.'],
@@ -646,6 +648,7 @@ export const MANUAL: ManualSection[] = [
       '“Katılım engeli” kişinin CSV/HeptaCert aktarımını durdurur; “Yönetici dikkat kaydı” yalnız uyarı gösterir ve sorumlu açıkça kabul ederse aktarım sürer.',
       'Somut olay ve gerekçeyi, varsa kaynak etkinliği ve kanıt bağlantısını girin. Süreli olacaksa bitiş, yeniden değerlendirilecekse inceleme tarihini belirleyin.',
       'Süresiz kayıtlar dönem değişince de etkin kalır. Artık gerekmiyorsa “Kaldır” deyip kaldırma gerekçesini yazın; geçmiş kayıt silinmez.',
+      'Liste en yeni 25 kayıtla açılır; eskiler için “Daha fazla yükle” deyin. Bitiş tarihi olan kısıtlamalar her zaman listededir; görünüm seçimi ve arama kutusu yüklenmemiş kayıtlarda da çalışır.',
     ],
     tips: [
       'Gerekçeye söylenti veya hakaret değil, doğrulanabilir ve etkinlik güvenliğiyle ilgili somut olay yazın.',

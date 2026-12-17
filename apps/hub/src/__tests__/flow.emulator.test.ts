@@ -10,10 +10,21 @@ import { auth, db } from '../firebase';
 import { createAssignments } from '../lib/assignments';
 import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../lib/eventLists';
 import { calendarItems, contentByStatusConstraints, contentCalendarConstraints, managedContentUnits, myContentConstraints, openContentConstraints, withAwaiting } from '../lib/contentLists';
-import { electionRows, ledgerConstraints, ledgerMatches, openElectionConstraints } from '../lib/recordLists';
+import {
+  draftReportConstraints,
+  electionRows,
+  handoverRows,
+  ledgerConstraints,
+  ledgerMatches,
+  openElectionConstraints,
+  reportRows,
+  restrictionQueries,
+  restrictionRows,
+  submittedHandoverConstraints,
+} from '../lib/recordLists';
 import { countDocs, pageWindow, pagedQuery } from '../lib/hooks';
 import { CONTENT_STATUS, EVENT_STATUS } from '../lib/opsLabels';
-import type { ContentRequest, HubEvent, SecretaryLedgerEntry } from '../lib/opsTypes';
+import type { ContentRequest, EventRestriction, Handover, HubEvent, ReportSnapshot, SecretaryLedgerEntry } from '../lib/opsTypes';
 import dayjs from 'dayjs';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
@@ -355,6 +366,87 @@ run('uçtan uca dilekçe akışı', () => {
       await expect(getDocs(pagedQuery('secretaryLedger', ledgerConstraints(null, null), 1))).rejects.toThrow();
     } finally {
       await commit(seeds.map((e) => ({ delete: name(e.id) })));
+    }
+  });
+
+  it('etkinlik kısıtlamaları: görünüm sorguları eski süzgeçle aynı sonucu verir, yetkisiz kişi okuyamaz', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/eventRestrictions/${id}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const day = (n: number) => dayjs(today).add(n, 'day').format('YYYY-MM-DD');
+    const seeds = [true, false].flatMap((active) =>
+      ['blocked', 'watch'].flatMap((level) =>
+        [null, null, null, day(-400), day(-1), day(0), day(1), day(400)].map((endsOn) => ({ active, level, endsOn })),
+      ),
+    ).map((r, i) => ({ ...r, id: `er-${i}`, createdAt: dayjs().subtract((i * 13) % 32, 'day').toISOString() }));
+    await commit(
+      seeds.map((r) => ({
+        update: {
+          name: name(r.id),
+          fields: { active: { booleanValue: r.active }, level: text(r.level), endsOn: text(r.endsOn), personName: text(r.id), email: text('a@b.c'), reason: text('x'), createdAt: { timestampValue: r.createdAt } },
+        },
+      })),
+    );
+    try {
+      await as('baskan');
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as EventRestriction) }));
+      const col = collection(db, 'eventRestrictions');
+      const everything = await rowsOf(query(col, orderBy('createdAt', 'desc')));
+      expect(everything.length).toBe(seeds.length);
+      for (const view of ['active', 'blocked', 'watch', 'history', 'all'] as const) {
+        // Sayfalamadan önceki ekranın süzgeci.
+        const legacy = everything.filter((item) => {
+          const isCurrent = item.active && (!item.endsOn || item.endsOn >= today);
+          if (view === 'active' && !isCurrent) return false;
+          if (view === 'blocked' && (!isCurrent || item.level !== 'blocked')) return false;
+          if (view === 'watch' && (!isCurrent || item.level !== 'watch')) return false;
+          return !(view === 'history' && isCurrent);
+        });
+        const { main, extra } = restrictionQueries(view, today);
+        const dated = extra ? await rowsOf(query(col, ...extra)) : [];
+        let pages = 1;
+        let win = pageWindow(await rowsOf(pagedQuery('eventRestrictions', main, pages, 2)), pages, 2);
+        expect(win.hasMore, view).toBe(true);
+        // İlk sayfada da süreli kayıtların tamamı görünür.
+        expect(restrictionRows(win.items, dated, view, today).map((r) => r.id)).toEqual(expect.arrayContaining(view === 'all' ? [] : legacy.filter((r) => r.active && r.endsOn).map((r) => r.id)));
+        while (win.hasMore) win = pageWindow(await rowsOf(pagedQuery('eventRestrictions', main, ++pages, 2)), pages, 2);
+        expect(restrictionRows(win.items, dated, view, today).map((r) => r.id), view).toEqual(legacy.map((r) => r.id));
+      }
+      await as('uye');
+      await expect(getDocs(pagedQuery('eventRestrictions', restrictionQueries('active', today).main, 1))).rejects.toThrow();
+    } finally {
+      await commit(seeds.map((r) => ({ delete: name(r.id) })));
+    }
+  });
+
+  it('devir paketleri ve rapor arşivi: işlem bekleyen eski kayıt ilk sayfada görünür, tamamı yüklenince sıra aynıdır', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/${id}`;
+    const at = (i: number) => ({ timestampValue: dayjs().subtract(i, 'day').toISOString() });
+    const handovers = ['accepted', 'draft', 'accepted', 'accepted', 'submitted', 'accepted', 'submitted'].map((status, i) => ({ id: `ho-${i}`, status, time: at(i) }));
+    const reports = ['approved', 'approved', 'draft', 'approved', 'approved', 'draft', 'approved'].map((status, i) => ({ id: `rp-${i}`, status, time: at(i) }));
+    await commit([
+      ...handovers.map((h) => ({ update: { name: name(`handovers/${h.id}`), fields: { status: text(h.status), authorUid: text('x'), visibleTo: { arrayValue: {} }, updatedAt: h.time } } })),
+      ...reports.map((r) => ({ update: { name: name(`reports/${r.id}`), fields: { status: text(r.status), title: text(r.id), generatedAt: r.time } } })),
+    ]);
+    try {
+      await as('baskan');
+      const rowsOf = async <T,>(q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as T) }));
+      const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+      const page = async <T,>(path: string, field: string, pages: number) => pageWindow(await rowsOf<T>(pagedQuery(path, [orderBy(field, 'desc')], pages, 3)), pages, 3);
+
+      const submitted = await rowsOf<Handover>(query(collection(db, 'handovers'), ...submittedHandoverConstraints()));
+      expect(ids(handoverRows((await page<Handover>('handovers', 'updatedAt', 1)).items, submitted))).toEqual(['ho-4', 'ho-6', 'ho-0', 'ho-1', 'ho-2']);
+      expect(ids(handoverRows((await page<Handover>('handovers', 'updatedAt', 3)).items, submitted))).toEqual(ids(handovers));
+
+      const drafts = await rowsOf<ReportSnapshot>(query(collection(db, 'reports'), ...draftReportConstraints()));
+      expect(ids(reportRows((await page<ReportSnapshot>('reports', 'generatedAt', 1)).items, drafts))).toEqual(['rp-5', 'rp-0', 'rp-1', 'rp-2']);
+      expect(ids(reportRows((await page<ReportSnapshot>('reports', 'generatedAt', 3)).items, drafts))).toEqual(ids(reports));
+
+      // Yönetici olmayan kişi sayfalı sorguyla da tüm paketleri veya raporları okuyamaz.
+      await as('uye');
+      await expect(getDocs(pagedQuery('handovers', [orderBy('updatedAt', 'desc')], 1))).rejects.toThrow();
+      await expect(getDocs(pagedQuery('reports', [orderBy('generatedAt', 'desc')], 1))).rejects.toThrow();
+    } finally {
+      await commit([...handovers.map((h) => ({ delete: name(`handovers/${h.id}`) })), ...reports.map((r) => ({ delete: name(`reports/${r.id}`) }))]);
     }
   });
 

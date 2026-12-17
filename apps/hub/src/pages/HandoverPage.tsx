@@ -3,12 +3,13 @@ import { IconCheck, IconPrinter, IconSend } from '@tabler/icons-react';
 import { addDoc, collection, doc, orderBy, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../components/ui';
 import { db } from '../firebase';
 import { hasPermission } from '../lib/access';
 import { fmtDateTime } from '../lib/format';
-import { useCollection } from '../lib/hooks';
+import { useCollection, usePagedCollection } from '../lib/hooks';
 import type { Handover } from '../lib/opsTypes';
+import { handoverRows, submittedHandoverConstraints } from '../lib/recordLists';
 import type { Assignment, WithId } from '../lib/types';
 import { printArea } from '../lib/print';
 
@@ -30,7 +31,6 @@ export function HandoverPage() {
   const mine = useCollection<Handover>('handovers', [where('authorUid', '==', user!.uid)], `hm-${user!.uid}`);
   const tokens = (access?.tokens ?? []).filter((t) => t.startsWith('role:')).slice(0, 30);
   const received = useCollection<Handover>(tokens.length ? 'handovers' : null, [where('visibleTo', 'array-contains-any', tokens)], tokens.join('|'));
-  const all = useCollection<Handover>(isManager ? 'handovers' : null, [orderBy('updatedAt', 'desc')], 'h-all');
   const [tab, setTab] = useState<string | null>('benim');
   const [roleSel, setRoleSel] = useState<string | null>(null);
 
@@ -92,10 +92,28 @@ export function HandoverPage() {
         <Tabs.Panel value="gelen">
           <Stack>{receivedOthers.length === 0 ? <EmptyState title="Size devredilmiş paket yok" /> : receivedOthers.map((h) => <HandoverCard key={h.id} h={h} />)}</Stack>
         </Tabs.Panel>
-        <Tabs.Panel value="tum">
-          <Stack>{all.data.map((h) => <HandoverCard key={h.id} h={h} reviewable />)}</Stack>
-        </Tabs.Panel>
+        <Tabs.Panel value="tum">{isManager && <AllHandovers />}</Tabs.Panel>
       </Tabs>
+    </Stack>
+  );
+}
+
+/** Yönetici görünümü; yalnız sekme açıkken okunur. */
+function AllHandovers() {
+  const list = usePagedCollection<Handover>('handovers', [orderBy('updatedAt', 'desc')], 'h-all');
+  // İnceleme bekleyen eski bir paket ilk sayfaya sığmasa da görünmelidir.
+  const submitted = useCollection<Handover>('handovers', submittedHandoverConstraints(), 'h-submitted');
+  if (list.loading || submitted.loading) return <SectionLoader />;
+  const error = list.error ?? submitted.error;
+  const rows = handoverRows(list.data, submitted.data);
+  return (
+    <Stack>
+      <ErrorAlert error={error} />
+      {rows.length === 0 && !error && <EmptyState title="Henüz devir paketi yok" />}
+      {rows.map((h) => (
+        <HandoverCard key={h.id} h={h} reviewable />
+      ))}
+      {rows.length > 0 && <LoadMore list={list}>{rows.length} paket gösteriliyor</LoadMore>}
     </Stack>
   );
 }

@@ -42,7 +42,7 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
-> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage`, `AssetsPage`, `ElectionsPage` ve `SecretaryLedgerPage` bağlandı. Kalan: 6 liste.**
+> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage`, `AssetsPage`, `ElectionsPage`, `SecretaryLedgerPage`, `EventRestrictionsPage`, `HandoverPage` ve `ReportsPage` (arşiv) bağlandı. Kalan: 3 liste.**
 >
 > `AssignmentsPage`:
 > - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
@@ -72,6 +72,14 @@ Kullanıcının göz gezdirdiği listeler:
 > `SecretaryLedgerPage`:
 > - Tür ve birim filtresi sunucuda, sıralama kayıt tarihine göre. Arama, filtreye uyan tüm kayıtları yalnız arama kutusu doluyken okur. 3 `secretaryLedger` indeksi eklendi.
 > - Sorgular ve seçim sabitlemesi `lib/recordLists.ts` içindedir.
+>
+> `EventRestrictionsPage`:
+> - Görünüm filtresi sunucuda. Süresiz etkin kayıtlar (geçmişte: kaldırılanlar) sayfalanır; bitiş tarihi olanlar ayrı sorguyla tamamı okunur, çünkü etkinlikleri güne bağlıdır. 4 `eventRestrictions` indeksi eklendi.
+> - Arama, seçili görünümün tamamını yalnız arama kutusu doluyken okur. Kaynak etkinlik kutusu hâlâ tüm etkinlikleri okur (Faz 4).
+>
+> `HandoverPage` (yönetici görünümü) ve `ReportsPage` arşivi:
+> - Yalnız sekme açıkken okunur. İnceleme bekleyen paketler ve (onay yetkisi olana) taslak raporlar ayrı sorguyla her zaman listededir. Yeni indeks gerekmez.
+> - `ReportsPage`'in diğer sekmelerini besleyen 7 koleksiyonluk okuma değişmedi (Faz 3).
 >
 > Genel:
 > - Ortak liste altı `components/ui.tsx` içindeki `LoadMore` bileşenidir.

@@ -6,16 +6,17 @@ import { addDoc, collection, doc, getDoc, orderBy, serverTimestamp, updateDoc, w
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { hasPermission } from '../../lib/access';
 import { fmtDateTime } from '../../lib/format';
 import { vtoolsData, vtoolsMissingFields, vtoolsPreparationRows } from '../../lib/eventExports';
-import { useCollection } from '../../lib/hooks';
+import { useCollection, usePagedCollection } from '../../lib/hooks';
 import { downloadText, toCsv } from '../../lib/ops';
 import { ACTIVE_SPONSOR_STAGES, EVENT_STATUS } from '../../lib/opsLabels';
 import type { Budget, ContentRequest, HubEvent, ReportSnapshot, Sponsor, Task, VolunteerApplication } from '../../lib/opsTypes';
 import { useOrg } from '../../lib/org';
+import { draftReportConstraints, reportRows } from '../../lib/recordLists';
 import type { Assignment, Member, Petition, PetitionTemplate, TemplateVersion, WithId } from '../../lib/types';
 import { BRANCH } from '../../lib/types';
 import { stepUnitId } from '../../lib/workflow';
@@ -675,13 +676,18 @@ function Handover({ d }: { d: Data }) {
 
 function Archive() {
   const { access, user } = useAuth();
-  const list = useCollection<ReportSnapshot>('reports', [orderBy('generatedAt', 'desc')], 'reports');
   const canApprove = hasPermission(access, 'reports.approve');
+  const list = usePagedCollection<ReportSnapshot>('reports', [orderBy('generatedAt', 'desc')], 'reports');
+  // Onay bekleyen eski bir taslak ilk sayfaya sığmasa da onaylayacak kişiye görünmelidir.
+  const drafts = useCollection<ReportSnapshot>(canApprove ? 'reports' : null, draftReportConstraints(), 'reports-draft');
   const [open, setOpen] = useState<WithId<ReportSnapshot> | null>(null);
-  if (list.loading) return <SectionLoader />;
-  if (!list.data.length) return <EmptyState title="Arşivde rapor yok" description="Haftalık veya aylık raporda 'Arşive kaydet'e basın." />;
+  if (list.loading || drafts.loading) return <SectionLoader />;
+  const error = list.error ?? drafts.error;
+  const rows = reportRows(list.data, drafts.data);
+  if (!rows.length) return error ? <ErrorAlert error={error} /> : <EmptyState title="Arşivde rapor yok" description="Haftalık veya aylık raporda 'Arşive kaydet'e basın." />;
   return (
     <Stack>
+      <ErrorAlert error={error} />
       <Table highlightOnHover>
         <Table.Thead>
           <Table.Tr>
@@ -692,7 +698,7 @@ function Archive() {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {list.data.map((r) => (
+          {rows.map((r) => (
             <Table.Tr key={r.id} onClick={() => setOpen(r)} style={{ cursor: 'pointer' }}>
               <Table.Td>{r.title}</Table.Td>
               <Table.Td>
@@ -719,6 +725,7 @@ function Archive() {
           ))}
         </Table.Tbody>
       </Table>
+      <LoadMore list={list}>{rows.length} rapor gösteriliyor</LoadMore>
       {open && (
         <Card className="print-area">
           <Group justify="space-between">
