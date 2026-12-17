@@ -8,7 +8,11 @@ import PizZip from 'pizzip';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { auth, db } from '../firebase';
 import { createAssignments } from '../lib/assignments';
-import { pageWindow, pagedQuery } from '../lib/hooks';
+import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../lib/eventLists';
+import { countDocs, pageWindow, pagedQuery } from '../lib/hooks';
+import { EVENT_STATUS } from '../lib/opsLabels';
+import type { HubEvent } from '../lib/opsTypes';
+import dayjs from 'dayjs';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
 import {
@@ -138,6 +142,84 @@ run('uçtan uca dilekçe akışı', () => {
     expect(await read(2)).toEqual({ items: full.items.slice(0, 4), hasMore: true });
     // Kural filtresi olmadan aynı sayfalı sorgu reddedilir (limit yetki aşmaz).
     await expect(getDocs(pagedQuery('feedback', [orderBy('at', 'desc')], 1, 2))).rejects.toThrow();
+  });
+
+  it('üye listesi: durum filtresi sunucuda sayfalanır, sayaçlar listeyle tutarlıdır', async () => {
+    await as('baskan');
+    const active = [where('status', '==', 'active'), orderBy('createdAt', 'desc')];
+    const read = async (pages: number) => pageWindow((await getDocs(pagedQuery('members', active, pages, 2))).docs.map((d) => d.id), pages, 2);
+    expect((await read(1)).hasMore).toBe(true);
+    const full = await read(2);
+    expect([...full.items].sort()).toEqual([uids.baskan, uids.gs, uids.cs, uids.uye].sort());
+    expect(full.hasMore).toBe(false);
+    expect(await countDocs('members', [where('status', '==', 'active')])).toBe(4);
+    expect(await countDocs('members', [where('status', '==', 'pending')])).toBe(0);
+  });
+
+  it('etkinlik görünümleri: sayfalı sorguların birleşimi tüm koleksiyonu süzmekle aynı sonucu verir', async () => {
+    await as('uye');
+    const now = Date.now();
+    const base = `http://127.0.0.1:${FIRESTORE_PORT}/v1/projects/${PROJECT}/databases/(default)/documents`;
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/events/${id}`;
+    // Kurallar rastgele durumda etkinlik açtırmaz; test verisi emülatörün yönetici erişimiyle yazılır.
+    const commit = async (writes: unknown[]) => {
+      const res = await fetch(`${base}:commit`, { method: 'POST', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ writes }) });
+      if (!res.ok) throw new Error(await res.text());
+    };
+    const text = (v: string | null) => (v === null ? { nullValue: null } : { stringValue: v });
+    const seeds = Object.keys(EVENT_STATUS).flatMap((status, i) =>
+      [-400, -30, -2, -1.2, -0.8, -0.1, 0.1, 1, 30, null].map((days, j) => {
+        const at = days === null ? null : dayjs(now + days * 864e5);
+        return { id: `view-${status}-${j}`, status, unitId: j % 2 ? 'cs' : 'ras', startsAt: at && ((i + j) % 2 ? at.format('YYYY-MM-DD HH:mm:ss') : at.toISOString()) };
+      }),
+    );
+    await commit(
+      seeds.map((e) => ({
+        update: { name: name(e.id), fields: { status: text(e.status), unitId: text(e.unitId), startsAt: text(e.startsAt), createdAt: { timestampValue: new Date(now).toISOString() } } },
+      })),
+    );
+    try {
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as HubEvent) }));
+      const col = collection(db, 'events');
+      const everything = await rowsOf(col);
+      const undated = await rowsOf(query(col, where('startsAt', '==', null)));
+      const proposed = await rowsOf(query(col, where('status', '==', 'proposed')));
+      const doneAhead = await rowsOf(query(col, ...doneAheadConstraints(now)));
+      // Sayfalamadan önceki ekranın süzgeci (davranışın değişmediğini göstermek için aynen).
+      const legacy = (view: EventListView, unit: string | null) =>
+        everything
+          .filter((e) => !unit || e.unitId === unit)
+          .filter((e) => {
+            const t = e.startsAt ? new Date(e.startsAt).getTime() : Infinity;
+            if (view === 'upcoming') return !['rejected', 'cancelled', 'archived', 'reported'].includes(e.status) && (t >= now - 864e5 || e.status === 'proposed');
+            if (view === 'past') return ['held', 'closing', 'reported', 'archived'].includes(e.status) || (t < now - 864e5 && e.status !== 'proposed');
+            return true;
+          })
+          .map((e) => e.id)
+          .sort();
+
+      for (const unit of [null, 'cs']) {
+        for (const view of ['upcoming', 'past', 'all'] as const) {
+          const constraints = datedEventConstraints(view, unit, now);
+          let pages = 1;
+          let win = pageWindow(await rowsOf(pagedQuery('events', constraints, pages)), pages);
+          while (win.hasMore) win = pageWindow(await rowsOf(pagedQuery('events', constraints, ++pages)), pages);
+          const extras = view === 'upcoming' ? [undated, proposed] : view === 'past' ? [undated, doneAhead] : [];
+          const ids = mergeEventLists([win.items, ...extras], view, unit, now).map((e) => e.id);
+          expect(new Set(ids).size).toBe(ids.length);
+          expect([...ids].sort(), `${view} / ${unit}`).toEqual(legacy(view, unit));
+        }
+      }
+
+      const grid = dayjs(now).startOf('month').subtract(7, 'day');
+      const month = (await rowsOf(query(col, ...calendarConstraints(grid)))).map((e) => e.id);
+      const inGrid = everything.filter((e) => e.startsAt && dayjs(e.startsAt).valueOf() >= grid.valueOf() && dayjs(e.startsAt).valueOf() < grid.add(42, 'day').valueOf());
+      expect(inGrid.length).toBeGreaterThan(0);
+      expect(month).toEqual(expect.arrayContaining(inGrid.map((e) => e.id)));
+      expect(month.length).toBeLessThan(everything.length);
+    } finally {
+      await commit(seeds.map((e) => ({ delete: name(e.id) })));
+    }
   });
 
   let petitionId = '';

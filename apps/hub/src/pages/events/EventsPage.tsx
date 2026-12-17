@@ -3,14 +3,16 @@ import { DateTimePicker } from '@mantine/dates';
 import { modals } from '@mantine/modals';
 import { IconCalendarPlus, IconCheck, IconChevronLeft, IconChevronRight, IconDownload, IconMapPin, IconX } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { orderBy } from 'firebase/firestore';
-import { useMemo, useState } from 'react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
 import { MetaBadge } from '../../components/MetaBadge';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { hasPermission, hasUnitPermission } from '../../lib/access';
-import { useCollection } from '../../lib/hooks';
+import { db } from '../../firebase';
+import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../../lib/eventLists';
+import { useCollection, usePagedCollection } from '../../lib/hooks';
 import { useActiveMembers } from '../../lib/members';
 import { downloadText, decideEvent, proposeEvent } from '../../lib/ops';
 import { EVENT_STATUS, EVENT_TYPES } from '../../lib/opsLabels';
@@ -29,8 +31,7 @@ export function EventsPage() {
   const { units, unitOptions } = useOrg();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const events = useCollection<HubEvent>('events', [orderBy('createdAt', 'desc')], 'events');
-  const [view, setView] = useState('upcoming');
+  const [view, setView] = useState<EventListView | 'calendar'>('upcoming');
   const [unit, setUnit] = useState<string | null>(params.get('birim'));
   const [open, setOpen] = useState(params.get('yeni') === '1');
 
@@ -39,21 +40,36 @@ export function EventsPage() {
     (u) => u.active && (hasUnitPermission(access, u.id, 'unit.events.propose', 'events.manageAll') || hasUnitPermission(access, u.id, 'unit.manage')),
   );
 
+  // Ana liste başlangıç tarihine göre sayfalanır. Tarih aralığına girmeyen az sayıdaki kayıt (tarihsizler, bekleyen
+  // öneriler, erken kapananlar) ayrı sorgularla gelir; hangi görünüme girecekleri lib/eventLists'te belirlenir.
   const now = Date.now();
-  const list = useMemo(() => {
-    return events.data
-      .filter((e) => !unit || e.unitId === unit)
-      .filter((e) => {
-        const t = e.startsAt ? new Date(e.startsAt).getTime() : Infinity;
-        if (view === 'upcoming') return !['rejected', 'cancelled', 'archived', 'reported'].includes(e.status) && (t >= now - 864e5 || e.status === 'proposed');
-        if (view === 'past') return ['held', 'closing', 'reported', 'archived'].includes(e.status) || (t < now - 864e5 && e.status !== 'proposed');
-        return true;
-      })
-      .sort((a, b) => (a.startsAt ?? '9999').localeCompare(b.startsAt ?? '9999') * (view === 'past' ? -1 : 1));
-  }, [events.data, unit, view, now]);
+  const listView = view === 'calendar' ? null : view;
+  const today = dayjs(now).format('YYYY-MM-DD');
+  const dated = usePagedCollection<HubEvent>(listView && 'events', listView ? datedEventConstraints(listView, unit, now) : [], `events|${view}|${unit}|${today}`);
+  const undated = useCollection<HubEvent>(view === 'upcoming' || view === 'past' ? 'events' : null, [where('startsAt', '==', null)], 'events-undated');
+  const proposed = useCollection<HubEvent>(canApprove || view === 'upcoming' ? 'events' : null, [where('status', '==', 'proposed')], 'events-proposed');
+  const doneAhead = useCollection<HubEvent>(view === 'past' ? 'events' : null, doneAheadConstraints(now), `events-done-ahead|${today}`);
+  const extras = view === 'upcoming' ? [undated, proposed] : view === 'past' ? [undated, doneAhead] : [];
+  const loading = dated.loading || extras.some((s) => s.loading);
+  const error = [dated, proposed, ...extras].map((s) => s.error).find(Boolean);
+  const list = listView ? mergeEventLists([dated.data, ...extras.map((s) => s.data)], listView, unit, now) : [];
+  const pending = [...proposed.data].sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
 
-  const pending = events.data.filter((e) => e.status === 'proposed');
-  const calendarEvents = events.data.filter((event) => (!unit || event.unitId === unit) && isApprovedCalendarEvent(event));
+  // Dosyaya tüm onaylı etkinlikler girer; bu yüzden tamamı yalnız düğmeye basılınca bir kez okunur.
+  const [exporting, setExporting] = useState(false);
+  const exportCalendar = async () => {
+    setExporting(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'events'), ...(unit ? [where('unitId', '==', unit)] : [])));
+      const approved = snap.docs.map((d) => ({ id: d.id, ...(d.data() as HubEvent) })).filter(isApprovedCalendarEvent);
+      if (!approved.length) throw new Error('Aktarılacak onaylanmış etkinlik yok.');
+      downloadText(approvedEventsIcs(approved, window.location.origin), 'ieee-ikcu-onayli-etkinlikler.ics', 'text/calendar;charset=utf-8');
+    } catch (e) {
+      notifyError(e);
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const decide = (e: WithId<HubEvent>, approve: boolean) => {
     let note = '';
@@ -114,7 +130,7 @@ export function EventsPage() {
       <Group wrap="wrap">
         <SegmentedControl
           value={view}
-          onChange={setView}
+          onChange={(v) => setView(v as EventListView | 'calendar')}
           data={[
             { value: 'upcoming', label: 'Yaklaşan ve süreçteki' },
             { value: 'calendar', label: 'Takvim' },
@@ -123,16 +139,18 @@ export function EventsPage() {
           ]}
         />
         <Select placeholder="Birim" data={unitOptions({ onlyActive: false })} value={unit} onChange={(value) => { setUnit(value); const next = new URLSearchParams(params); value ? next.set('birim', value) : next.delete('birim'); setParams(next, { replace: true }); }} clearable allowDeselect searchable w={240} />
-        {view === 'calendar' && calendarEvents.length > 0 && <Button variant="default" leftSection={<IconDownload size={16} />} onClick={() => downloadText(approvedEventsIcs(calendarEvents, window.location.origin), 'ieee-ikcu-onayli-etkinlikler.ics', 'text/calendar;charset=utf-8')}>Takvime aktar (.ics)</Button>}
+        {view === 'calendar' && <Button variant="default" leftSection={<IconDownload size={16} />} loading={exporting} onClick={exportCalendar}>Takvime aktar (.ics)</Button>}
       </Group>
 
-      {events.loading ? (
+      <ErrorAlert error={error} />
+      {view === 'calendar' ? (
+        <EventCalendar unitId={unit} />
+      ) : loading ? (
         <SectionLoader />
-      ) : view === 'calendar' ? (
-        <EventCalendar events={calendarEvents} />
-      ) : list.length === 0 ? (
+      ) : list.length === 0 && !dated.hasMore ? (
         <EmptyState title="Etkinlik yok" />
       ) : (
+        <>
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
           {list.map((e) => (
             <Card key={e.id} component={Link} to={`/etkinlikler/${e.id}`} style={{ textDecoration: 'none' }}>
@@ -161,6 +179,10 @@ export function EventsPage() {
             </Card>
           ))}
         </SimpleGrid>
+        <LoadMore list={dated}>
+          {list.length} etkinlik gösteriliyor{dated.hasMore ? (view === 'upcoming' ? '; daha ileri tarihli etkinlikler var.' : '; daha eski etkinlikler var.') : '.'}
+        </LoadMore>
+        </>
       )}
 
       <ProposeModal opened={open} onClose={() => setOpen(false)} unitChoices={proposeUnits.map((u) => ({ value: u.id, label: u.name }))} presetUnitId={unit} onCreated={(id) => navigate(`/etkinlikler/${id}`)} />
@@ -168,11 +190,15 @@ export function EventsPage() {
   );
 }
 
-function EventCalendar({ events }: { events: WithId<HubEvent>[] }) {
+function EventCalendar({ unitId }: { unitId: string | null }) {
   const [month, setMonth] = useState(dayjs().startOf('month'));
   const start = month.startOf('month').subtract((month.startOf('month').day() + 6) % 7, 'day');
   const days = Array.from({ length: 42 }, (_, index) => start.add(index, 'day'));
+  // Yalnız görünen ay ızgarası okunur; ay değişince aralık da değişir.
+  const range = useCollection<HubEvent>('events', calendarConstraints(start), `events-calendar|${start.format('YYYY-MM-DD')}`);
+  const events = range.data.filter((event) => (!unitId || event.unitId === unitId) && isApprovedCalendarEvent(event));
   return <Stack>
+    <ErrorAlert error={range.error} />
     <Card withBorder>
       <Group justify="space-between">
         <ActionIcon variant="default" onClick={() => setMonth(month.subtract(1, 'month'))} aria-label="Önceki ay"><IconChevronLeft size={16} /></ActionIcon>
@@ -192,7 +218,7 @@ function EventCalendar({ events }: { events: WithId<HubEvent>[] }) {
         })}
       </SimpleGrid>
     </ScrollArea>
-    {events.length === 0 && <EmptyState title="Takvimde onaylanmış etkinlik yok" description="Tarihi bulunan bir etkinlik onaylandığında burada otomatik görünür." />}
+    {!range.loading && events.length === 0 && <EmptyState title="Bu ay için onaylanmış etkinlik yok" description="Tarihi bulunan bir etkinlik onaylandığında burada otomatik görünür." />}
   </Stack>;
 }
 

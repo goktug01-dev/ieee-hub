@@ -1,4 +1,4 @@
-import { Alert, Badge, Center, Group, Loader, Stack, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Center, Group, Loader, Stack, Text, Title } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconAlertTriangle, IconCheck, IconInbox, IconX } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
@@ -43,6 +43,22 @@ export function EmptyState({ title, description, action }: { title: string; desc
         {action}
       </Stack>
     </Center>
+  );
+}
+
+/** Sayfalı listenin altı: kaç kayıt yüklendiği ve "Daha fazla yükle". */
+export function LoadMore({ list, children }: { list: { hasMore: boolean; loadingMore: boolean; loadMore: () => void }; children: ReactNode }) {
+  return (
+    <Group justify="space-between" wrap="wrap">
+      <Text size="sm" c="dimmed">
+        {children}
+      </Text>
+      {(list.hasMore || list.loadingMore) && (
+        <Button variant="default" size="xs" onClick={list.loadMore} loading={list.loadingMore}>
+          Daha fazla yükle
+        </Button>
+      )}
+    </Group>
   );
 }
 

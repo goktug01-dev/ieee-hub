@@ -7,7 +7,7 @@ import { collection, getDocs, orderBy, where, type QueryConstraint } from 'fireb
 import { useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { AssignmentModal } from '../../components/AssignmentModal';
-import { EmptyState, ErrorAlert, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { rebuildAccessMany } from '../../lib/access';
 import { endAssignments } from '../../lib/assignments';
@@ -184,17 +184,10 @@ export function AssignmentsPage() {
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
-        <Group justify="space-between" wrap="wrap">
-          <Text size="sm" c="dimmed">
-            {all.data.length} kayıt yüklendi{q ? `, ${rows.length} kayıt aramayla eşleşti` : ''}
-            {all.hasMore ? '; daha eski kayıtlar var.' : '.'}
-          </Text>
-          {(all.hasMore || all.loadingMore) && (
-            <Button variant="default" size="xs" onClick={all.loadMore} loading={all.loadingMore}>
-              Daha fazla yükle
-            </Button>
-          )}
-        </Group>
+        <LoadMore list={all}>
+          {all.data.length} kayıt yüklendi{q ? `, ${rows.length} kayıt aramayla eşleşti` : ''}
+          {all.hasMore ? '; daha eski kayıtlar var.' : '.'}
+        </LoadMore>
         </>
       )}
       <AssignmentModal opened={opened} onClose={close} />

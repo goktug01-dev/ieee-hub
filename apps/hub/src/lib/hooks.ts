@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collection,
   doc,
+  getCountFromServer,
   limit,
   onSnapshot,
   query,
@@ -82,6 +83,11 @@ export function useCollection<T>(
   }, [q, path]);
 
   return state;
+}
+
+/** Kayıtları indirmeden sunucuda sayar (1.000 kayıt başına 1 okuma). Canlı değildir. */
+export async function countDocs(path: string, constraints: QueryConstraint[] = []): Promise<number> {
+  return (await getCountFromServer(query(collection(db, path), ...constraints))).data().count;
 }
 
 /** Sayfalı listelerde bir "sayfa"nın varsayılan kayıt sayısı. */

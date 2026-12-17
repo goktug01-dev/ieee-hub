@@ -42,10 +42,23 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
-> **Durum (2026-12-17): `AssignmentsPage` bağlandı (commit'lenmedi).**
+> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage` ve `EventsPage` bağlandı. Kalan: 10 liste.**
+>
+> `AssignmentsPage`:
 > - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
 > - "Erişimleri yenile" tüm atamaları yalnız tıklama anında okur.
 > - `assignments` için 5 indeks eklendi (alan + `createdAt` birleştirmesi). Emülatör indeksleri denetlemez; canlıda dağıtımdan sonra filtreler ayrıca denenmeli.
+> `MembersPage`:
+> - Durum filtresi sunucuda. Sayaçlar `countDocs` (`getCountFromServer`) ile alınır; canlı değildir, açılışta, filtre değişince ve sayfadaki işlemlerden sonra yenilenir.
+> - Arama, seçili durumdaki tüm üyelerde yapılır; bu kayıtların tamamı yalnız arama kutusu doluyken okunur. İndeks: `status + createdAt`.
+>
+> `EventsPage`:
+> - Görünüm mantığı `lib/eventLists.ts` içindedir. Ana liste `startsAt` ile sayfalanır; tarihsizler, bekleyen öneriler ve erken kapananlar ayrı küçük sorgularla gelir.
+> - Takvim yalnız görünen ayı okur; `.ics` aktarımı tüm kayıtları yalnız tıklamada okur. 3 `events` indeksi eklendi.
+>
+> Genel:
+> - Ortak liste altı `components/ui.tsx` içindeki `LoadMore` bileşenidir.
+> - Öğrenilen ders: sıralama, görünümün anlamına uymalı. `createdAt` ile sayfalamak, çok önce oluşturulmuş yaklaşan bir etkinliği ilk sayfadan düşürürdü.
 > - Öğrenilen ders: liste filtreleri istemcideyse sayfalamadan önce sunucuya taşınmalı. Aksi halde yüklenmemiş kayıtlar filtrede görünmez.
 
 | Dosya | Okunan koleksiyon |
