@@ -23,11 +23,12 @@ import {
 import { useDisclosure } from '@mantine/hooks';
 import { IconGavel, IconPlus, IconPrinter, IconTrash } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { addDoc, collection, doc, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { addDoc, collection, doc, getDocsFromServer, limit, orderBy, query as firestoreQuery, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { logAudit } from '../../lib/audit';
 import { createBoardVote, recordDecision } from '../../lib/boardOps';
@@ -49,10 +50,11 @@ import {
   type VoteRule,
   type VoteScope,
 } from '../../lib/boards';
-import { useCollection } from '../../lib/hooks';
+import { useCollection, useDoc, usePagedCollection } from '../../lib/hooks';
 import type { Meeting } from '../../lib/opsTypes';
 import { useOrg } from '../../lib/org';
 import { printArea } from '../../lib/print';
+import { decisionConstraints, decisionRows, ledgerOrder, memberDecisionConstraints } from '../../lib/recordLists';
 import { BRANCH, type WithId } from '../../lib/types';
 import { useBoardAccess } from '../../lib/useBoards';
 
@@ -252,30 +254,64 @@ function thresholds(settings: BoardsSettings, roster: Roster, scope: VoteScope, 
 
 // ---------- Karar defteri ----------
 
+/** Yıl seçenekleri: en eski karardan bugüne. Uç yıllar birer kayıtla bulunur; tüm defter okunmaz. */
+function useDecisionYears(admin: boolean, uid: string, known: number[]): string[] {
+  const visible = memberDecisionConstraints(uid, null);
+  const oldest = useCollection<BoardDecision>('boardDecisions', [...(admin ? [] : visible.open), orderBy('year', 'asc'), limit(1)], `board-decisions-oldest|${admin}`);
+  const edge = useCollection<BoardDecision>('boardDecisions', [...(admin ? [] : visible.own), orderBy('year', admin ? 'desc' : 'asc'), limit(1)], `board-decisions-edge|${admin}|${uid}`);
+  const all = [new Date().getFullYear(), ...known, ...[...oldest.data, ...edge.data].map((item) => item.year)];
+  const first = Math.min(...all);
+  return Array.from({ length: Math.max(...all) - first + 1 }, (_, i) => String(first + i)).reverse();
+}
+
 function DecisionsTab() {
   const { user } = useAuth();
   const access = useBoardAccess();
-  const all = useCollection<BoardDecision>(access.isAdmin ? 'boardDecisions' : null, [], 'board-decisions-all');
-  const pub = useCollection<BoardDecision>(access.isAdmin ? null : 'boardDecisions', [where('visibility', '==', 'members')], 'board-decisions-public');
-  const mine = useCollection<BoardDecision>(access.isAdmin ? null : 'boardDecisions', [where('visibleUids', 'array-contains', user!.uid)], `board-decisions-${user!.uid}`);
   const [board, setBoard] = useState<string>('all');
   const [year, setYear] = useState<string | null>(String(new Date().getFullYear()));
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<WithId<BoardDecision> | null>(null);
   const [opened, modal] = useDisclosure(false);
 
-  const decisions = useMemo(() => {
-    const map = new Map<string, WithId<BoardDecision>>();
-    for (const item of [...all.data, ...pub.data, ...mine.data]) map.set(item.id, item);
-    return [...map.values()];
-  }, [all.data, pub.data, mine.data]);
-  const years = [...new Set([String(new Date().getFullYear()), ...decisions.map((item) => String(item.year))])].sort().reverse();
-  const q = query.trim().toLocaleLowerCase('tr-TR');
-  const filtered = decisions
-    .filter((item) => (board === 'all' || item.board === board) && (!year || String(item.year) === year))
-    .filter((item) => !q || `${item.number} ${item.title} ${item.text}`.toLocaleLowerCase('tr-TR').includes(q))
-    .sort((a, b) => (a.board === b.board ? a.seq - b.seq : a.board.localeCompare(b.board)));
-  const loading = all.loading || pub.loading || mine.loading;
+  const needle = query.trim().toLocaleLowerCase('tr-TR');
+  const yearNo = year ? Number(year) : null;
+  const admin = access.isAdmin;
+  // Kurul yöneticisi: yıl ve kurul filtresi sunucuda, liste sayfalı. Firestore alt metin araması yapmadığı için
+  // filtreye uyan kararların tamamı yalnız arama kutusu doluyken okunur.
+  const constraints = decisionConstraints(board, yearNo);
+  const paged = usePagedCollection<BoardDecision>(admin && !needle ? 'boardDecisions' : null, constraints, `board-decisions|${board}|${year}`);
+  const searched = useCollection<BoardDecision>(admin && needle ? 'boardDecisions' : null, constraints, `board-decisions-search|${board}|${year}`);
+  // Üye: yalnız görebildiği kararlar, seçilen yılla sınırlı.
+  const visible = memberDecisionConstraints(user!.uid, yearNo);
+  const pub = useCollection<BoardDecision>(admin ? null : 'boardDecisions', visible.open, `board-decisions-public|${year}`);
+  const mine = useCollection<BoardDecision>(admin ? null : 'boardDecisions', visible.own, `board-decisions-${user!.uid}|${year}`);
+  const sources = admin ? [needle ? searched : paged] : [pub, mine];
+  const loading = sources.some((source) => source.loading);
+  const error = sources.find((source) => source.error)?.error;
+  const rows = decisionRows(sources.map((source) => source.data), board, needle);
+  const years = useDecisionYears(admin, user!.uid, [...rows.map((item) => item.year), ...(yearNo ? [yearNo] : [])]);
+  const corrected = useDoc<BoardDecision>(selected?.correctsId ? `boardDecisions/${selected.correctsId}` : null);
+
+  // Yazdırılan defter eksik olamaz: filtreye uyan kararların tamamı sunucudan okunur ve sıra numarasıyla dizilir.
+  const [printRows, setPrintRows] = useState<WithId<BoardDecision>[] | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const print = async () => {
+    setPrinting(true);
+    try {
+      let full = rows;
+      if (admin) {
+        const snap = await getDocsFromServer(firestoreQuery(collection(db, 'boardDecisions'), ...constraints));
+        full = decisionRows([snap.docs.map((d) => ({ id: d.id, ...(d.data() as BoardDecision) }))], board, needle);
+      }
+      flushSync(() => setPrintRows(ledgerOrder(full)));
+      printArea(`Karar defteri ${year ?? ''}`);
+    } catch (e) {
+      notifyError(e, 'Defter yazdırılamadı');
+    } finally {
+      setPrintRows(null);
+      setPrinting(false);
+    }
+  };
 
   return (
     <Stack>
@@ -286,14 +322,15 @@ function DecisionsTab() {
           <TextInput placeholder="Karar ara…" value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         </Group>
         <Group gap="xs">
-          <Button variant="default" leftSection={<IconPrinter size={16} />} onClick={() => printArea(`Karar defteri ${year ?? ''}`)} disabled={!filtered.length}>Yazdır / PDF</Button>
+          <Button variant="default" leftSection={<IconPrinter size={16} />} onClick={() => void print()} loading={printing} disabled={loading || !rows.length}>Yazdır / PDF</Button>
           {access.isAdmin && <Button leftSection={<IconPlus size={16} />} onClick={modal.open}>Elle karar ekle</Button>}
         </Group>
       </Group>
       <Text size="sm" c="dimmed">
         Karar defteri Genel Sekreterin sorumluluğundadır (Md. 53). Kayıtlar kurul, yıl ve sıra numarasıyla boşluksuz numaralanır; işlenen karar değiştirilemez, düzeltme yeni kararla yapılır.
       </Text>
-      {loading ? <SectionLoader /> : filtered.length === 0 ? <EmptyState title="Kayıt yok" description="Kapanan oylamalardan veya kesinleşen kurul tutanaklarından karar işlendiğinde burada görünür." /> : (
+      <ErrorAlert error={error} />
+      {loading ? <SectionLoader /> : rows.length === 0 ? !error && <EmptyState title="Kayıt yok" description="Kapanan oylamalardan veya kesinleşen kurul tutanaklarından karar işlendiğinde burada görünür." /> : (
         <Card withBorder className="print-area" padding="sm">
           <Title order={4} mb="sm">Karar Defteri {year ?? ''}{board !== 'all' ? ` — ${BOARD_LABELS[board as BoardId | 'joint']}` : ''}</Title>
           <Table.ScrollContainer minWidth={720}>
@@ -302,7 +339,7 @@ function DecisionsTab() {
                 <Table.Tr><Table.Th>No</Table.Th><Table.Th>Tarih</Table.Th><Table.Th>Konu ve karar</Table.Th><Table.Th>Sonuç</Table.Th><Table.Th>Kaynak</Table.Th></Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filtered.map((item) => (
+                {(printRows ?? rows).map((item) => (
                   <Table.Tr key={item.id} style={{ cursor: 'pointer' }} onClick={() => setSelected(item)}>
                     <Table.Td style={{ whiteSpace: 'nowrap' }}><Text fw={600} size="sm">{item.number}</Text>{item.kind === 'decree' && <Badge size="xs" color="grape">YKK</Badge>}</Table.Td>
                     <Table.Td style={{ whiteSpace: 'nowrap' }}>{dayjs(item.date).format('DD.MM.YYYY')}</Table.Td>
@@ -316,6 +353,7 @@ function DecisionsTab() {
           </Table.ScrollContainer>
         </Card>
       )}
+      {!loading && rows.length > 0 && (admin && !needle ? <LoadMore list={paged}>{rows.length} karar yüklendi · en yeni önce</LoadMore> : <Text size="sm" c="dimmed">{rows.length} karar · en yeni önce</Text>)}
       <Modal opened={!!selected} onClose={() => setSelected(null)} title={selected ? `${selected.number} — ${selected.title}` : ''} size="lg">
         {selected && (
           <Stack gap="xs">
@@ -327,16 +365,18 @@ function DecisionsTab() {
                 : selected.source.type === 'meeting' && selected.source.id ? <Link to={`/toplantilar/${selected.source.id}`}>{selected.source.label}</Link>
                   : selected.source.label} · İşleyen: {selected.createdByName}
             </Text>
-            {selected.correctsId && <Text size="xs" c="orange">Bu karar önceki bir kaydı düzeltir: {decisions.find((item) => item.id === selected.correctsId)?.number ?? selected.correctsId}</Text>}
+            {selected.correctsId && <Text size="xs" c="orange">Bu karar önceki bir kaydı düzeltir: {corrected.data?.number ?? selected.correctsId}</Text>}
           </Stack>
         )}
       </Modal>
-      {access.isAdmin && <ManualDecisionModal opened={opened} onClose={modal.close} decisions={decisions} roster={access.roster} />}
+      {access.isAdmin && <ManualDecisionModal opened={opened} onClose={modal.close} roster={access.roster} />}
     </Stack>
   );
 }
 
-function ManualDecisionModal({ opened, onClose, decisions, roster }: { opened: boolean; onClose: () => void; decisions: WithId<BoardDecision>[]; roster: Roster }) {
+function ManualDecisionModal({ opened, onClose, roster }: { opened: boolean; onClose: () => void; roster: Roster }) {
+  // Düzeltilen karar herhangi bir yıldan olabilir; tüm defter yalnız bu pencere açıkken okunur.
+  const decisions = useCollection<BoardDecision>(opened ? 'boardDecisions' : null, [orderBy('createdAt', 'desc')], 'board-decisions-options').data;
   const [board, setBoard] = useState<BoardId | 'joint'>('yk');
   const [date, setDate] = useState(dayjs().format('YYYY-MM-DD'));
   const [title, setTitle] = useState('');

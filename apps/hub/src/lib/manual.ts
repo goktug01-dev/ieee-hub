@@ -666,6 +666,7 @@ export const MANUAL: ManualSection[] = [
       'Kurul üyeleri Kabul, Ret veya Çekimser oyunu verir; kapanana kadar kendi oyunu değiştirebilir. Sonucu yetkili “Oylamayı kapat” ile kesinleştirir.',
       'Kapanan oylamada “Karar defterine işle” deyip karar tarihini, metnini ve görünürlüğünü kontrol edin. Aynı oylama ikinci kez işlenemez.',
       '“Kurul toplantıları” sekmesinde YK, İK veya ortak toplantı açın. Katılanları işaretleyince toplantı nisabı görünür; kesinleşen tutanaktaki kararları tek işlemle karar defterine aktarın.',
+      '“Karar defteri” sekmesi seçilen yılı, en son işlenen karar önce olacak şekilde gösterir. Kurul yöneticisi eskiler için “Daha fazla yükle” der. “Yazdır / PDF” ekranda görünenle sınırlı kalmaz; seçilen yıl, kurul ve aramaya uyan tüm kararları numara sırasıyla basar.',
       '“Üyeler ve ayarlar” sekmesinde tüzükteki tam sayıları ve YK/İK koltuklarına karşılık gelen görevleri düzenleyin.',
     ],
     tips: [
@@ -701,6 +702,7 @@ export const MANUAL: ManualSection[] = [
     steps: [
       'Komite, onayı tamamlanmış ve henüz bitmemiş etkinlikte puanı, gerekçeyi ve QR son kullanım zamanını girip “ACTOR doğrulamasına gönder”e basar.',
       'Tüzükteki seçim süreciyle belirlenen kişinin ACTOR görevi Hub’da tanımlanır. Teknik yönetici olmak tek başına ACTOR doğrulaması yetkisi vermez.',
+      'ACTOR sayfası her görünümde en yeni 25 öneriyle açılır; eskiler için “Daha fazla yükle” deyin. “Karar bekleyen” sayısı yüklenmemiş önerileri de kapsar.',
       'ACTOR menüsünden bekleyen öneriyi açar; “Puanı doğrula ve QR oluştur” ile doğrulamayı kaydeder. Kendi site hesabının QR işlem yetkisi bulunmalıdır.',
       'Puan uygun değilse ACTOR “ACTOR’ün belirlediği puan” alanına yeni puanı ve “ACTOR gerekçesi”ni yazıp doğrular. Komitenin önerdiği puan kayıtta görünür kalır.',
       'Öneri komitece düzeltilmeliyse ACTOR gerekçeyi yazıp “Komiteye geri gönder”e basar. Komite gerekçeyi etkinliğin puan sekmesinde görür; puanı, gerekçeyi veya QR süresini düzeltip “Düzeltip yeniden gönder” ile tekrar gönderir.',
@@ -778,7 +780,10 @@ export const MANUAL: ManualSection[] = [
     title: 'Destek taleplerini yanıtlama (TechOps)',
     where: 'Yardım › Gelen talepler',
     summary: 'Üyelerin sorun bildirimleri burada toplanır.',
-    steps: ['Talebi okuyun, “Yanıt” alanına açıklamayı yazın ve “Çözüldü” deyin; yanıt bildirimi yapan kişiye görünür.'],
+    steps: [
+      'Talebi okuyun, “Yanıt” alanına açıklamayı yazın ve “Çözüldü” deyin; yanıt bildirimi yapan kişiye görünür.',
+      'Liste en yeni 25 taleple açılır; eskiler için “Daha fazla yükle” deyin. Yanıt bekleyen talepler eski olsa da listededir.',
+    ],
   },
 ];
 

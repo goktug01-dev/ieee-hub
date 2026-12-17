@@ -1,6 +1,6 @@
 # Sayfalama ve okuma sınırlama yol haritası
 
-Durum: **Plan, henüz uygulanmadı.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
+Durum: **Faz 1 ve Faz 2 uygulandı (`feat/sayfalama` dalı); Faz 3 ve 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
 
 ## Neden
 
@@ -42,7 +42,7 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
-> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage`, `AssetsPage`, `ElectionsPage`, `SecretaryLedgerPage`, `EventRestrictionsPage`, `HandoverPage` ve `ReportsPage` (arşiv) bağlandı. Kalan: 3 liste.**
+> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage`, `AssetsPage`, `ElectionsPage`, `SecretaryLedgerPage`, `EventRestrictionsPage`, `HandoverPage`, `ReportsPage` (arşiv), `HelpPage`, `BoardsPage` ve `ActorPage` bağlandı. Faz 2 tamamlandı.**
 >
 > `AssignmentsPage`:
 > - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
@@ -81,6 +81,20 @@ Kullanıcının göz gezdirdiği listeler:
 > - Yalnız sekme açıkken okunur. İnceleme bekleyen paketler ve (onay yetkisi olana) taslak raporlar ayrı sorguyla her zaman listededir. Yeni indeks gerekmez.
 > - `ReportsPage`'in diğer sekmelerini besleyen 7 koleksiyonluk okuma değişmedi (Faz 3).
 >
+> `HelpPage` (gelen talepler):
+> - Yanıt bekleyen talepler ayrı sorguyla her zaman listededir. Yeni indeks gerekmez.
+>
+> `BoardsPage` (karar defteri):
+> - Yönetici görünümünde yıl ve kurul filtresi sunucuda, liste sayfalı. Üye görünümü iki görünürlük sorgusudur; seçilen yılla sınırlandığı için sayfalanmaz.
+> - Ekran sırası değişti: en son işlenen karar önce gelir. Eski artan sırada yeni kararlar son sayfada kalırdı. Yazdırılan defter numara sırasını korur ve tüm kayıtları tıklamada sunucudan okur.
+> - Yıl seçenekleri en eski ve en yeni kayıttan üretilir. 5 `boardDecisions` indeksi eklendi.
+>
+> `ActorPage`:
+> - Görünüm filtresi sunucuda, bekleyen sayısı `countDocs` ile. İndeks: `status + updatedAt`.
+> - Faz 3'teki `events` maddesi de burada yapıldı: etkinlik adı yalnız görünen önerilerin kendi belgesinden okunur.
+> - Daraltma, `lib/siteIntegration.tsx` içindeki gizli bir hatayı ortaya çıkardı ve düzeltildi: kayıtlar önbellekteyse arka plan aktarımı onları atlıyordu; eski tam okuma bunu örtüyordu.
+> - Öğrenilen ders: bir tam okumayı kaldırmadan önce aynı koleksiyonu dinleyen başka kod olup olmadığına bakılmalı.
+>
 > Genel:
 > - Ortak liste altı `components/ui.tsx` içindeki `LoadMore` bileşenidir.
 > - Öğrenilen ders: sıralama, görünümün anlamına uymalı. `createdAt` ile sayfalamak, çok önce oluşturulmuş yaklaşan bir etkinliği ilk sayfadan düşürürdü.
@@ -109,7 +123,7 @@ Kullanıcının göz gezdirdiği listeler:
   - Okuma, seçilen dönemin tarih aralığıyla sınırlanır.
   - Yalnız sayı gereken yerlerde `getCountFromServer` kullanılır. Bu sayım sorgusu Spark'ta 1.000 kayıt başına 1 okuma sayılır.
 - **`pages/admin/RolesPage.tsx:43` ve `components/StatutorySetupPanel.tsx:30`:** `assignments` koleksiyonunun tamamı yerine yalnız `status == 'active'` olan atamalar okunur.
-- **`pages/ActorPage.tsx:18`:** `events` koleksiyonunun tamamı yerine yalnız bekleyen puan taleplerine ait etkinlikler okunur.
+- **`pages/ActorPage.tsx:18`:** `events` koleksiyonunun tamamı yerine yalnız bekleyen puan taleplerine ait etkinlikler okunur. *(Faz 2 ile birlikte yapıldı.)*
 
 Not: `RolesPage` ve `ActorPage` değişiklikleri küçük olduğu için Faz 1 ile aynı dalda yapılabilir. `ObligationPanel` ve `ReportsPage` hesap mantığını etkilediği için ayrı bir dalda ele alınmalıdır.
 

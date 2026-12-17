@@ -11,12 +11,19 @@ import { createAssignments } from '../lib/assignments';
 import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../lib/eventLists';
 import { calendarItems, contentByStatusConstraints, contentCalendarConstraints, managedContentUnits, myContentConstraints, openContentConstraints, withAwaiting } from '../lib/contentLists';
 import {
+  decisionConstraints,
+  decisionRows,
   draftReportConstraints,
   electionRows,
+  feedbackRows,
   handoverRows,
   ledgerConstraints,
   ledgerMatches,
+  ledgerOrder,
+  memberDecisionConstraints,
   openElectionConstraints,
+  openFeedbackConstraints,
+  pointConstraints,
   reportRows,
   restrictionQueries,
   restrictionRows,
@@ -24,7 +31,9 @@ import {
 } from '../lib/recordLists';
 import { countDocs, pageWindow, pagedQuery } from '../lib/hooks';
 import { CONTENT_STATUS, EVENT_STATUS } from '../lib/opsLabels';
-import type { ContentRequest, EventRestriction, Handover, HubEvent, ReportSnapshot, SecretaryLedgerEntry } from '../lib/opsTypes';
+import type { BoardDecision } from '../lib/boards';
+import type { EventPoints } from '../lib/siteWorkflow';
+import type { ContentRequest, EventRestriction, Feedback, Handover, HubEvent, ReportSnapshot, SecretaryLedgerEntry } from '../lib/opsTypes';
 import dayjs from 'dayjs';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
@@ -447,6 +456,106 @@ run('uçtan uca dilekçe akışı', () => {
       await expect(getDocs(pagedQuery('reports', [orderBy('generatedAt', 'desc')], 1))).rejects.toThrow();
     } finally {
       await commit([...handovers.map((h) => ({ delete: name(`handovers/${h.id}`) })), ...reports.map((r) => ({ delete: name(`reports/${r.id}`) }))]);
+    }
+  });
+
+  it('karar defteri: yönetici sayfaları ve üye sorguları eski süzgeçle aynı kayıtları, yazdırma aynı sırayı verir', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/boardDecisions/${id}`;
+    const seeds = ([2024, 2025, 2026] as const).flatMap((year, y) =>
+      (['yk', 'ik', 'joint'] as const).flatMap((board, b) =>
+        [1, 2, 3, 4].map((seq) => ({
+          id: `bd-${year}-${board}-${seq}`, year, board, seq, hidden: (seq + b) % 2 === 0, mine: seq === 4,
+          createdAt: dayjs('2024-01-01').add(y * 365 + seq * 10 + b, 'day').toISOString(),
+        })),
+      ),
+    );
+    await commit(
+      seeds.map((d) => ({
+        update: {
+          name: name(d.id),
+          fields: {
+            year: { integerValue: String(d.year) }, seq: { integerValue: String(d.seq) }, board: text(d.board), number: text(`${d.board}-${d.year}/${d.seq}`),
+            title: text(`BÜTÇE ${d.seq}`), text: text('metin'), visibility: text(d.hidden ? 'board' : 'members'),
+            visibleUids: { arrayValue: { values: d.mine ? [text(uids.uye)] : [] } }, createdAt: { timestampValue: d.createdAt },
+          },
+        },
+      })),
+    );
+    try {
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as BoardDecision) }));
+      const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+      const col = collection(db, 'boardDecisions');
+      // Sayfalamadan önceki ekranın süzgeci ve sırası.
+      const legacy = (all: (BoardDecision & { id: string })[], board: string, year: number | null, q: string) =>
+        all
+          .filter((item) => (board === 'all' || item.board === board) && (!year || item.year === year))
+          .filter((item) => !q || `${item.number} ${item.title} ${item.text}`.toLocaleLowerCase('tr-TR').includes(q))
+          .sort((a, b) => (a.board === b.board ? a.year - b.year || a.seq - b.seq : a.board.localeCompare(b.board)));
+      const cases = ['all', 'yk', 'ik', 'joint'].flatMap((board) => [null, 2025, 2026].flatMap((year) => ['', 'bütçe 2'].map((q) => ({ board, year, q }))));
+
+      await as('gs');
+      const everything = await rowsOf(col);
+      expect(everything.length).toBe(seeds.length);
+      for (const { board, year, q } of cases) {
+        const constraints = decisionConstraints(board, year);
+        let pages = 1;
+        let win = pageWindow(await rowsOf(pagedQuery('boardDecisions', constraints, pages, 3)), pages, 3);
+        expect(win.hasMore).toBe(true);
+        while (win.hasMore) win = pageWindow(await rowsOf(pagedQuery('boardDecisions', constraints, ++pages, 3)), pages, 3);
+        expect(ids(ledgerOrder(decisionRows([win.items], board, q))), `${board}/${year}/${q}`).toEqual(ids(legacy(everything, board, year, q)));
+      }
+      // Ekranda en son işlenen karar önce gelir.
+      expect(ids(decisionRows([everything], 'yk', ''))[0]).toBe('bd-2026-yk-4');
+
+      await as('uye');
+      const allowed = everything.filter((d) => d.visibility === 'members' || d.visibleUids.includes(uids.uye));
+      expect(allowed.length).toBeLessThan(everything.length);
+      for (const { board, year, q } of cases) {
+        const { open, own } = memberDecisionConstraints(uids.uye, year);
+        const rows = decisionRows([await rowsOf(query(col, ...open)), await rowsOf(query(col, ...own))], board, q);
+        expect(ids(ledgerOrder(rows)), `üye ${board}/${year}/${q}`).toEqual(ids(legacy(allowed, board, year, q)));
+      }
+      await expect(getDocs(pagedQuery('boardDecisions', decisionConstraints('all', 2026), 1))).rejects.toThrow();
+    } finally {
+      await commit(seeds.map((d) => ({ delete: name(d.id) })));
+    }
+  });
+
+  it('puan önerileri ve destek talepleri: görünümler eski süzgeçle aynıdır, yanıt bekleyen eski talep ilk sayfadadır', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/${id}`;
+    const at = (i: number) => ({ timestampValue: dayjs().add(1, 'hour').subtract(i, 'day').toISOString() });
+    const points = Array.from({ length: 12 }, (_, i) => ({ id: `pt-${i}`, status: ['requested', 'returned', 'approved', 'closed'][i % 4], time: at((i * 5) % 12) }));
+    const tickets = ['resolved', 'resolved', 'resolved', 'open', 'resolved', 'open'].map((status, i) => ({ id: `fb-${i}`, status, time: at(i) }));
+    await commit([
+      ...points.map((p) => ({ update: { name: name(`eventPointRequests/${p.id}`), fields: { status: text(p.status), eventId: text(p.id), updatedAt: p.time } } })),
+      ...tickets.map((t) => ({ update: { name: name(`feedback/${t.id}`), fields: { status: text(t.status), byUid: text('x'), at: t.time } } })),
+    ]);
+    try {
+      await as('baskan');
+      const rowsOf = async <T,>(q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as T) }));
+      const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+      const everything = await rowsOf<EventPoints>(collection(db, 'eventPointRequests'));
+      for (const view of ['pending', 'approved', 'all'] as const) {
+        const legacy = everything
+          .filter((item) => view === 'all' || (view === 'pending' ? item.status === 'requested' : ['approved', 'closed'].includes(item.status)))
+          .sort((a, b) => b.updatedAt.toMillis() - a.updatedAt.toMillis());
+        const read = async (pages: number) => pageWindow(await rowsOf<EventPoints>(pagedQuery('eventPointRequests', pointConstraints(view), pages, 2)), pages, 2);
+        expect(await read(1).then((w) => [ids(w.items), w.hasMore]), view).toEqual([ids(legacy.slice(0, 2)), true]);
+        expect(ids((await read(6)).items), view).toEqual(ids(legacy));
+      }
+      expect(await countDocs('eventPointRequests', [where('status', '==', 'requested')])).toBe(3);
+
+      const newest = (pages: number) => rowsOf<Feedback>(pagedQuery('feedback', [orderBy('at', 'desc')], pages, 2));
+      const open = await rowsOf<Feedback>(query(collection(db, 'feedback'), ...openFeedbackConstraints()));
+      const first = ids(feedbackRows(pageWindow(await newest(1), 1, 2).items, open));
+      expect(first).toEqual(expect.arrayContaining(['fb-3', 'fb-5']));
+      expect(new Set(first).size).toBe(first.length);
+      // Önceki testin kayıtlarıyla birlikte tamamı yüklenince sıra yalnız tarihe göredir.
+      const full = pageWindow(await newest(20), 20, 2);
+      expect(full.hasMore).toBe(false);
+      expect(ids(feedbackRows(full.items, open))).toEqual(ids(full.items));
+    } finally {
+      await commit([...points.map((p) => ({ delete: name(`eventPointRequests/${p.id}`) })), ...tickets.map((t) => ({ delete: name(`feedback/${t.id}`) }))]);
     }
   });
 

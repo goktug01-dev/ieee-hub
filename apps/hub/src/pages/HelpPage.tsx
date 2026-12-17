@@ -5,13 +5,14 @@ import { addDoc, collection, doc, orderBy, serverTimestamp, updateDoc, where } f
 import { useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { AppInstallButton } from '../components/AppInstall';
-import { EmptyState, PageHeader, notifyError, notifySuccess } from '../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../components/ui';
 import { db } from '../firebase';
 import { hasPermission } from '../lib/access';
 import { fmtRelative } from '../lib/format';
-import { useCollection } from '../lib/hooks';
+import { useCollection, usePagedCollection } from '../lib/hooks';
 import { MANUAL_AUDIENCES, manualFor, type ManualAudience } from '../lib/manual';
 import type { Feedback } from '../lib/opsTypes';
+import { feedbackRows, openFeedbackConstraints } from '../lib/recordLists';
 import type { WithId } from '../lib/types';
 
 /** Rol bazlı kısa kılavuzlar (WP10-T02). */
@@ -272,14 +273,20 @@ function Report() {
 
 function Inbox() {
   const { user } = useAuth();
-  const list = useCollection<Feedback>('feedback', [orderBy('at', 'desc')], 'fb-all');
+  const list = usePagedCollection<Feedback>('feedback', [orderBy('at', 'desc')], 'fb-all');
+  // Yanıt bekleyen eski bir talep ilk sayfaya sığmasa da görünmelidir.
+  const open = useCollection<Feedback>('feedback', openFeedbackConstraints(), 'fb-open');
   const [resp, setResp] = useState<Record<string, string>>({});
-  if (!list.data.length) return <EmptyState title="Talep yok" />;
+  if (list.loading || open.loading) return <SectionLoader />;
+  const error = list.error ?? open.error;
+  const rows = feedbackRows(list.data, open.data);
+  if (!rows.length) return error ? <ErrorAlert error={error} /> : <EmptyState title="Talep yok" />;
   const resolve = (x: WithId<Feedback>) =>
     updateDoc(doc(db, 'feedback', x.id), { status: 'resolved', response: resp[x.id] ?? '', respondedBy: user!.uid, respondedAt: serverTimestamp() }).catch(notifyError);
   return (
     <Stack>
-      {list.data.map((x) => (
+      <ErrorAlert error={error} />
+      {rows.map((x) => (
         <Card key={x.id}>
           <Group justify="space-between" align="flex-start" wrap="wrap">
             <div style={{ flex: '1 1 300px' }}>
@@ -309,6 +316,7 @@ function Inbox() {
           </Group>
         </Card>
       ))}
+      <LoadMore list={list}>{rows.length} talep gösteriliyor</LoadMore>
     </Stack>
   );
 }

@@ -1,6 +1,8 @@
 import { orderBy, where, type QueryConstraint, type Timestamp } from 'firebase/firestore';
+import type { BoardDecision } from './boards';
 import { withPinned } from './hooks';
-import type { EventRestriction, Handover, ReportSnapshot, SecretaryLedgerEntry } from './opsTypes';
+import type { EventRestriction, Feedback, Handover, ReportSnapshot, SecretaryLedgerEntry } from './opsTypes';
+import type { EventPoints } from './siteWorkflow';
 import type { Election, ElectionStatus, WithId } from './types';
 
 /** Kayıtları en yeniden eskiye sıralar. Yeni yazılan kaydın sunucu zamanı kısa süre boş olabilir; o kayıt en yenidir. */
@@ -75,3 +77,49 @@ export function restrictionRows(main: WithId<EventRestriction>[], extra: WithId<
 /** `needle` küçük harfe çevrilmiş aranan metindir. */
 export const restrictionMatches = (item: Pick<EventRestriction, 'personName' | 'email' | 'reason'>, needle: string) =>
   !needle || `${item.personName} ${item.email} ${item.reason}`.toLocaleLowerCase('tr-TR').includes(needle);
+
+// ---------- Destek talepleri ----------
+
+/** Yanıt bekleyen talepler. */
+export const openFeedbackConstraints = (): QueryConstraint[] => [where('status', '==', 'open')];
+export const feedbackRows = (paged: WithId<Feedback>[], open: WithId<Feedback>[]) => withPinned(paged, newestFirst(open, (f) => f.at));
+
+// ---------- ACTOR puan önerileri ----------
+
+export type PointView = 'pending' | 'approved' | 'all';
+const POINT_STATUSES: Record<Exclude<PointView, 'all'>, EventPoints['status'][]> = { pending: ['requested'], approved: ['approved', 'closed'] };
+
+export const pointConstraints = (view: PointView): QueryConstraint[] => [
+  ...(view === 'all' ? [] : [where('status', 'in', POINT_STATUSES[view])]),
+  orderBy('updatedAt', 'desc'),
+];
+
+// ---------- Karar defteri ----------
+
+/** Kurul yöneticisinin sayfalı listesi: en son işlenen karar önce. `year` null ise tüm yıllar. */
+export const decisionConstraints = (board: string, year: number | null): QueryConstraint[] => [
+  ...(year === null ? [] : [where('year', '==', year)]),
+  ...(board === 'all' ? [] : [where('board', '==', board)]),
+  orderBy('createdAt', 'desc'),
+];
+
+/**
+ * Üyenin görebildiği kararlar. Kurallar sorgunun görünürlükle sınırlanmasını ister: herkese açık kararlar ve
+ * kişinin kurul üyesi olduğu kararlar ayrı okunur. Seçilen yılla sınırlı olduğu için sayfalanmaz.
+ */
+export const memberDecisionConstraints = (uid: string, year: number | null): { open: QueryConstraint[]; own: QueryConstraint[] } => {
+  const inYear = year === null ? [] : [where('year', '==', year)];
+  return { open: [where('visibility', '==', 'members'), ...inYear], own: [where('visibleUids', 'array-contains', uid), ...inYear] };
+};
+
+/** Ayrı sorguları tekilleştirir, kurul ve metin süzgecini uygular; en son işlenen karar önce. */
+export function decisionRows(lists: WithId<BoardDecision>[][], board: string, needle: string): WithId<BoardDecision>[] {
+  const rows = [...new Map(lists.flat().map((d) => [d.id, d])).values()].filter(
+    (d) => (board === 'all' || d.board === board) && (!needle || `${d.number} ${d.title} ${d.text}`.toLocaleLowerCase('tr-TR').includes(needle)),
+  );
+  return newestFirst(rows, (d) => d.createdAt);
+}
+
+/** Yazdırılan defterin düzeni: kurul, yıl ve sıra numarasına göre artan. */
+export const ledgerOrder = (rows: WithId<BoardDecision>[]) =>
+  [...rows].sort((a, b) => a.board.localeCompare(b.board) || a.year - b.year || a.seq - b.seq);
