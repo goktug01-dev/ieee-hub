@@ -2,16 +2,16 @@ import { ActionIcon, Avatar, Badge, Button, Group, Menu, SegmentedControl, Stack
 import { modals } from '@mantine/modals';
 import { IconCheck, IconDoorExit, IconDots, IconPlayerPause, IconPlayerPlay, IconSearch, IconUserShield, IconX } from '@tabler/icons-react';
 import { deleteDoc, doc, orderBy, serverTimestamp, updateDoc, where } from 'firebase/firestore';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AssignmentModal } from '../../components/AssignmentModal';
-import { EmptyState, ErrorAlert, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { endAssignments } from '../../lib/assignments';
 import { logAudit } from '../../lib/audit';
 import { createTask } from '../../lib/ops';
 import { useOrg } from '../../lib/org';
 import { fmtDate } from '../../lib/format';
-import { useCollection } from '../../lib/hooks';
+import { countDocs, useCollection, usePagedCollection } from '../../lib/hooks';
 import type { Assignment, Member, MemberStatus } from '../../lib/types';
 import { useAuth } from '../../auth/AuthContext';
 import { SiteMembersPanel } from '../../components/SiteWorkflows';
@@ -23,6 +23,8 @@ const STATUS: Record<MemberStatus, { label: string; color: string }> = {
   left: { label: 'Ayrıldı', color: 'gray' },
 };
 
+const STATUSES = Object.keys(STATUS) as MemberStatus[];
+
 export function MembersPage() {
   const { user, orgSettings } = useAuth();
   const { units } = useOrg();
@@ -30,7 +32,13 @@ export function MembersPage() {
   const [membershipSystem, setMembershipSystem] = useState('hub');
   const [q, setQ] = useState('');
   const [assignFor, setAssignFor] = useState<string | null>(null);
-  const members = useCollection<Member>('members', [orderBy('createdAt', 'desc')], 'members');
+  // Durum filtresi sunucuda uygulanır. Arama ise seçili durumdaki tüm üyelerde yapılmalıdır (Firestore alt metin
+  // araması yapmaz); tamamı yalnız arama kutusu doluyken okunur.
+  const search = q.trim().toLocaleLowerCase('tr');
+  const constraints = [...(filter === 'all' ? [] : [where('status', '==', filter)]), orderBy('createdAt', 'desc')];
+  const paged = usePagedCollection<Member>(search ? null : 'members', constraints, `members|${filter}`);
+  const searched = useCollection<Member>(search ? 'members' : null, constraints, `members-search|${filter}`);
+  const members = search ? searched : paged;
   const asg = useCollection<Assignment>('assignments', [where('status', '==', 'active')], 'active-asg');
 
   const rolesOf = useMemo(() => {
@@ -39,16 +47,20 @@ export function MembersPage() {
     return m;
   }, [asg.data]);
 
-  const counts = useMemo(() => {
-    const c = { pending: 0, active: 0, suspended: 0, left: 0 };
-    members.data.forEach((m) => c[m.status]++);
-    return c;
-  }, [members.data]);
+  // Sayaçlar canlı değildir: açılışta, filtre değişince ve bu sayfadaki işlemlerden sonra yenilenir.
+  const [counts, setCounts] = useState<Partial<Record<MemberStatus, number>>>({});
+  const refreshCounts = useCallback(async () => {
+    try {
+      const values = await Promise.all(STATUSES.map((s) => countDocs('members', [where('status', '==', s)])));
+      setCounts(Object.fromEntries(STATUSES.map((s, i) => [s, values[i]])));
+    } catch (e) {
+      console.warn('Üye sayıları alınamadı', e); // Sayaç yardımcı bilgidir; liste çalışmaya devam eder.
+    }
+  }, []);
+  useEffect(() => void refreshCounts(), [refreshCounts, filter]);
+  const countLabel = (label: string, s: MemberStatus) => (counts[s] === undefined ? label : `${label} (${counts[s]})`);
 
-  const rows = members.data.filter((m) => {
-    const s = q.toLocaleLowerCase('tr');
-    return (filter === 'all' || m.status === filter) && (!s || `${m.displayName} ${m.email}`.toLocaleLowerCase('tr').includes(s));
-  });
+  const rows = search ? members.data.filter((m) => `${m.displayName} ${m.email}`.toLocaleLowerCase('tr').includes(search)) : members.data;
 
   const domainOk = (email: string) =>
     !orgSettings.allowedEmailDomains.length || orgSettings.allowedEmailDomains.some((d) => email.toLowerCase().endsWith(`@${d.toLowerCase()}`));
@@ -56,6 +68,7 @@ export function MembersPage() {
   const setStatus = async (m: Member, status: MemberStatus) => {
     try {
       await updateDoc(doc(db, 'members', m.uid), { status, updatedAt: serverTimestamp() });
+      void refreshCounts();
       await logAudit(`member.${status}`, `members/${m.uid}`, { name: m.displayName, email: m.email });
       notifySuccess(`${m.displayName}: ${STATUS[status].label}`);
     } catch (e) {
@@ -72,6 +85,7 @@ export function MembersPage() {
       onConfirm: async () => {
         try {
           await deleteDoc(doc(db, 'members', m.uid));
+          void refreshCounts();
           await logAudit('member.delete', `members/${m.uid}`, { name: m.displayName, email: m.email });
         } catch (e) {
           notifyError(e);
@@ -96,6 +110,7 @@ export function MembersPage() {
           const list = asg.data.filter((a) => a.uid === m.uid);
           if (list.length) await endAssignments(list, 'Ayrılış işlemi');
           await updateDoc(doc(db, 'members', m.uid), { status: 'left', updatedAt: serverTimestamp() });
+          void refreshCounts();
           const home = list.find((a) => a.unitId !== 'branch');
           if (home) {
             const short = units.find((u) => u.id === home.unitId)?.shortCode ?? 'GRV';
@@ -141,10 +156,10 @@ export function MembersPage() {
           value={filter}
           onChange={setFilter}
           data={[
-            { value: 'pending', label: `Onay bekleyen (${counts.pending})` },
-            { value: 'active', label: `Aktif (${counts.active})` },
-            { value: 'suspended', label: `Askıda (${counts.suspended})` },
-            { value: 'left', label: `Ayrılan (${counts.left})` },
+            { value: 'pending', label: countLabel('Onay bekleyen', 'pending') },
+            { value: 'active', label: countLabel('Aktif', 'active') },
+            { value: 'suspended', label: countLabel('Askıda', 'suspended') },
+            { value: 'left', label: countLabel('Ayrılan', 'left') },
             { value: 'all', label: 'Tümü' },
           ]}
         />
@@ -154,8 +169,9 @@ export function MembersPage() {
       {members.loading ? (
         <SectionLoader />
       ) : rows.length === 0 ? (
-        <EmptyState title={filter === 'pending' ? 'Onay bekleyen başvuru yok' : 'Üye bulunamadı'} />
+        <EmptyState title={search ? 'Aramayla eşleşen üye yok' : filter === 'pending' ? 'Onay bekleyen başvuru yok' : 'Üye bulunamadı'} />
       ) : (
+        <>
         <Table.ScrollContainer minWidth={760}>
           <Table highlightOnHover verticalSpacing="sm">
             <Table.Thead>
@@ -249,6 +265,12 @@ export function MembersPage() {
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+        {!search && (
+          <LoadMore list={paged}>
+            {rows.length} üye yüklendi{paged.hasMore ? '; daha eski kayıtlar var.' : '.'}
+          </LoadMore>
+        )}
+        </>
       )}
       </>}
       <AssignmentModal opened={!!assignFor} onClose={() => setAssignFor(null)} presetUid={assignFor ?? undefined} />

@@ -1,6 +1,5 @@
 import { Badge, Button, Card, Group, SimpleGrid, Stack, Table, Text } from '@mantine/core';
 import { IconArrowRight, IconCalendarStar, IconUsersGroup, IconDoor, IconHeartHandshake, IconCoin, IconFileText, IconListCheck, IconReport, IconSpeakerphone } from '@tabler/icons-react';
-import { where } from 'firebase/firestore';
 import { useEffect } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
@@ -11,6 +10,7 @@ import { hasPermission, hasUnitPermission } from '../lib/access';
 import { useCollection } from '../lib/hooks';
 import { useUnitScope } from '../lib/unitScope';
 import type { Assignment } from '../lib/types';
+import { unitActiveTeam } from '../lib/workLists';
 
 const modules = (unitId: string) => [
   { label: 'Etkinlikler', description: 'Öneri, katılımcılar, puan ve QR işlemleri', to: `/etkinlikler?birim=${unitId}`, icon: IconCalendarStar },
@@ -29,7 +29,7 @@ export function UnitWorkspacePage() {
   const { loading: orgLoading } = useOrg();
   const { accessibleUnits, setSelectedUnitId } = useUnitScope();
   const unit = accessibleUnits.find((item) => item.id === unitId);
-  const assignments = useCollection<Assignment>(unit ? 'assignments' : null, [where('unitId', '==', unitId)], `unit-team-${unitId}`);
+  const assignments = useCollection<Assignment>(unit ? 'assignments' : null, unitActiveTeam(unitId), `unit-team-${unitId}`);
 
   useEffect(() => {
     if (unit) setSelectedUnitId(unit.id);
@@ -37,7 +37,7 @@ export function UnitWorkspacePage() {
 
   if (orgLoading) return <SectionLoader />;
   if (!unit) return <Navigate to="/" replace />;
-  const team = assignments.data.filter((assignment) => assignment.status === 'active');
+  const team = assignments.data;
   const canRecruit = hasUnitPermission(access, unit.id, 'unit.manage') || hasPermission(access, 'assignments.manage');
   const visibleModules = [...modules(unit.id), ...(canRecruit ? [{ label: 'Başvuru yönetimi', description: 'Komitenin ilanları ve adayları', to: `/basvuru-yonetimi?birim=${unit.id}`, icon: IconHeartHandshake }] : [])].filter((module) => module.to.startsWith('/butceler')
     ? hasPermission(access, 'finance.read') || hasPermission(access, 'finance.manage') || hasUnitPermission(access, unit.id, 'unit.manage')

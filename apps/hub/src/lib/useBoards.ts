@@ -21,6 +21,7 @@ export function useBoardsSettings(): { settings: BoardsSettings; loading: boolea
   }, [state.data, state.loading]);
 }
 
+/** Sonlandırılmamış atamalar. Başlangıç ve bitiş zamanını ayrıca denetlemek çağıranın işidir: süresi dolan kayıt sonlandırılana kadar `active` kalır. */
 export function useActiveAssignments() {
   return useCollection<Assignment>('assignments', [where('status', '==', 'active')], 'boards-active-assignments');
 }

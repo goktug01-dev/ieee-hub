@@ -4,11 +4,12 @@ import { addDoc, collection, doc, orderBy, serverTimestamp, updateDoc, where } f
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
+import { EventSelect } from '../../components/EventSelect';
 import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { hasPermission, unitsWithPermission } from '../../lib/access';
 import { useCollection } from '../../lib/hooks';
-import type { Budget, BudgetLine, HubEvent } from '../../lib/opsTypes';
+import type { Budget, BudgetLine } from '../../lib/opsTypes';
 import { useOrg } from '../../lib/org';
 import type { WithId } from '../../lib/types';
 
@@ -177,7 +178,6 @@ export function BudgetsPage() {
 
 function BudgetModal({ edit, onClose }: { edit: { id: string | null; data: Budget } | null; onClose: () => void }) {
   const { unitOptions, unitName } = useOrg();
-  const events = useCollection<HubEvent>(edit ? 'events' : null, [orderBy('createdAt', 'desc')], 'ev-budget');
   const [f, setF] = useState<Budget | null>(null);
   const cur = f ?? edit?.data ?? null;
   if (!edit || !cur) return null;
@@ -209,7 +209,7 @@ function BudgetModal({ edit, onClose }: { edit: { id: string | null; data: Budge
           <Select label="Birim" required data={unitOptions({ includeBranch: true })} value={cur.unitId || null} onChange={(v) => set({ unitId: v ?? '' })} searchable />
           <Select label="Kapsam" data={[{ value: 'event', label: 'Etkinlik bütçesi' }, { value: 'unit', label: 'Birim / dönem bütçesi' }]} value={cur.scope} onChange={(v) => set({ scope: (v ?? 'event') as Budget['scope'] })} />
           {cur.scope === 'event' && (
-            <Select label="Etkinlik" data={events.data.map((e) => ({ value: e.id, label: `${e.code} · ${e.name}` }))} value={cur.eventId} onChange={(v) => set({ eventId: v })} searchable clearable allowDeselect />
+            <EventSelect value={cur.eventId} onChange={(eventId) => set({ eventId })} />
           )}
           <TextInput label="Sheets bağlantısı" value={cur.sheetLink} onChange={(e) => set({ sheetLink: e.currentTarget.value })} />
           <TextInput label="Finansal belgeler (Drive)" value={cur.docsLink} onChange={(e) => set({ docsLink: e.currentTarget.value })} />

@@ -3,15 +3,16 @@ import { DateInput } from '@mantine/dates';
 import { modals } from '@mantine/modals';
 import { IconEdit, IconExternalLink, IconPlus, IconTrash } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { addDoc, collection, deleteDoc, doc, orderBy, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { useMemo, useState } from 'react';
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../components/ui';
 import { db } from '../firebase';
 import { logAudit } from '../lib/audit';
-import { useCollection } from '../lib/hooks';
+import { useCollection, usePagedCollection } from '../lib/hooks';
 import type { SecretaryLedgerEntry, SecretaryLedgerKind } from '../lib/opsTypes';
 import { useOrg } from '../lib/org';
+import { ledgerConstraints, ledgerMatches } from '../lib/recordLists';
 import { BRANCH, type WithId } from '../lib/types';
 
 const KINDS: Record<SecretaryLedgerKind, { label: string; color: string }> = {
@@ -33,18 +34,20 @@ const emptyDraft = (): Draft => ({
 export function SecretaryLedgerPage() {
   const { user, member } = useAuth();
   const { unitOptions, unitName } = useOrg();
-  const entries = useCollection<SecretaryLedgerEntry>('secretaryLedger', [orderBy('date', 'desc')], 'secretary-ledger');
   const [editing, setEditing] = useState<{ id: string | null; data: Draft } | null>(null);
   const [kind, setKind] = useState<string | null>(null);
   const [unit, setUnit] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const filtered = useMemo(() => {
-    const q = query.toLocaleLowerCase('tr');
-    return entries.data.filter((entry) => (!kind || entry.kind === kind) && (!unit || entry.unitId === unit)
-      && (!q || `${entry.title} ${entry.referenceNo} ${entry.summary}`.toLocaleLowerCase('tr').includes(q)));
-  }, [entries.data, kind, unit, query]);
+  // Tür ve birim filtresi sunucuda uygulanır. Arama, filtreye uyan tüm kayıtlarda yapılmalıdır (Firestore alt metin
+  // araması yapmaz); tamamı yalnız arama kutusu doluyken okunur.
+  const needle = query.trim().toLocaleLowerCase('tr');
+  const key = `${kind ?? ''}|${unit ?? ''}`;
+  const paged = usePagedCollection<SecretaryLedgerEntry>(needle ? null : 'secretaryLedger', ledgerConstraints(kind, unit), `secretary-ledger|${key}`);
+  const searched = useCollection<SecretaryLedgerEntry>(needle ? 'secretaryLedger' : null, ledgerConstraints(kind, unit), `secretary-ledger-search|${key}`);
+  const entries = needle ? searched : paged;
+  const rows = entries.data.filter((entry) => ledgerMatches(entry, needle));
 
   const save = async () => {
     if (!editing || !editing.data.title.trim() || !editing.data.date) return;
@@ -88,11 +91,12 @@ export function SecretaryLedgerPage() {
         <Select placeholder="Kayıt türü" data={Object.entries(KINDS).map(([value, meta]) => ({ value, label: meta.label }))} value={kind} onChange={setKind} clearable w={210} />
         <Select placeholder="Birim" data={unitOptions({ includeBranch: true, onlyActive: false })} value={unit} onChange={setUnit} clearable searchable w={240} />
       </Group>
-      {entries.loading ? <SectionLoader /> : filtered.length === 0 ? <EmptyState title="Defter kaydı bulunamadı" description="Toplantı, karar, gelen-giden evrak ve takip notları burada tutulur." /> : (
+      <ErrorAlert error={entries.error} />
+      {entries.loading ? <SectionLoader /> : entries.error ? null : rows.length === 0 ? <EmptyState title="Defter kaydı bulunamadı" description={needle || kind || unit ? 'Arama veya filtreyi değiştirin.' : 'Toplantı, karar, gelen-giden evrak ve takip notları burada tutulur.'} /> : (
         <Table.ScrollContainer minWidth={900}>
           <Table highlightOnHover verticalSpacing="sm">
             <Table.Thead><Table.Tr><Table.Th>Tarih / sayı</Table.Th><Table.Th>Tür</Table.Th><Table.Th>Konu</Table.Th><Table.Th>Birim</Table.Th><Table.Th>Takip</Table.Th><Table.Th w={90} /></Table.Tr></Table.Thead>
-            <Table.Tbody>{filtered.map((entry) => (
+            <Table.Tbody>{rows.map((entry) => (
               <Table.Tr key={entry.id}>
                 <Table.Td><Text size="sm">{dayjs(entry.date).format('DD.MM.YYYY')}</Text><Text size="xs" c="dimmed">{entry.referenceNo || '—'}</Text></Table.Td>
                 <Table.Td><Badge color={KINDS[entry.kind].color} variant="light">{KINDS[entry.kind].label}</Badge></Table.Td>
@@ -105,6 +109,7 @@ export function SecretaryLedgerPage() {
           </Table>
         </Table.ScrollContainer>
       )}
+      {rows.length > 0 && (needle ? <Text size="sm" c="dimmed">{rows.length} kayıt bulundu</Text> : <LoadMore list={paged}>{rows.length} kayıt yüklendi</LoadMore>)}
 
       <Modal opened={!!editing} onClose={() => setEditing(null)} title={editing?.id ? 'Defter kaydını düzenle' : 'Yeni defter kaydı'} size="lg">
         {editing && <Stack>

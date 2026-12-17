@@ -1,16 +1,17 @@
 import { Button, Group, Modal, MultiSelect, Select, SimpleGrid, Stack, TextInput, Textarea } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
-import { where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { hasUnitPermission } from '../lib/access';
-import { useCollection } from '../lib/hooks';
+import { useCollection, useDoc } from '../lib/hooks';
 import { useActiveMembers } from '../lib/members';
 import { createTask, updateTask, type NewTask } from '../lib/ops';
 import { TASK_PRIORITY, TASK_STATUS } from '../lib/opsLabels';
-import type { HubEvent, Project, Task, TaskPriority, TaskStatus } from '../lib/opsTypes';
+import type { Project, Task, TaskPriority, TaskStatus } from '../lib/opsTypes';
 import { useOrg } from '../lib/org';
 import type { WithId } from '../lib/types';
+import { unitOpenProjects } from '../lib/workLists';
+import { EventSelect } from './EventSelect';
 import { notifyError, notifySuccess } from './ui';
 
 const EMPTY: NewTask = {
@@ -70,8 +71,10 @@ export function TaskModal({
     [units, access],
   );
 
-  const projects = useCollection<Project>(f.unitId ? 'projects' : null, [where('unitId', '==', f.unitId)], `p-${f.unitId}`);
-  const events = useCollection<HubEvent>(f.unitId ? 'events' : null, [where('unitId', '==', f.unitId)], `e-${f.unitId}`);
+  // Süren projeler listelenir; görev kapanmış bir projeye bağlıysa o proje de adıyla görünür.
+  const projects = useCollection<Project>(opened && f.unitId ? 'projects' : null, unitOpenProjects(f.unitId), `p-open-${f.unitId}`);
+  const linked = useDoc<Project>(opened && f.projectId && !projects.loading && !projects.data.some((p) => p.id === f.projectId) ? `projects/${f.projectId}` : null).data;
+  const projectChoices = linked && linked.id === f.projectId && !projects.data.some((p) => p.id === linked.id) ? [...projects.data, linked] : projects.data;
 
   const set = <K extends keyof NewTask>(k: K, v: NewTask[K]) => setF((x) => ({ ...x, [k]: v }));
 
@@ -124,22 +127,14 @@ export function TaskModal({
         <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <Select
             label="Proje"
-            data={projects.data.map((p) => ({ value: p.id, label: p.name }))}
+            data={projectChoices.map((p) => ({ value: p.id, label: p.name }))}
             value={f.projectId}
             onChange={(v) => set('projectId', v)}
             clearable
             allowDeselect
             disabled={!f.unitId}
           />
-          <Select
-            label="Etkinlik"
-            data={events.data.map((e) => ({ value: e.id, label: `${e.code} · ${e.name}` }))}
-            value={f.eventId}
-            onChange={(v) => set('eventId', v)}
-            clearable
-            allowDeselect
-            disabled={!f.unitId}
-          />
+          {opened && <EventSelect unitId={f.unitId || null} value={f.eventId} onChange={(v) => set('eventId', v)} disabled={!f.unitId} />}
         </SimpleGrid>
         <SimpleGrid cols={{ base: 2, sm: 4 }}>
           <DateInput label="Başlangıç" valueFormat="DD.MM.YYYY" value={f.startDate} onChange={(v) => set('startDate', v)} clearable />

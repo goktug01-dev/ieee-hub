@@ -79,22 +79,28 @@ export function SiteIntegrationProvider({ children }: { children: ReactNode }) {
       const runnable = [...queue.values()].some(job => job.kind !== 'qr' || siteCapabilityState(siteAccess, 'qr') === 'allowed');
       if (!cancelled && !error && runnable) window.setTimeout(() => void run(), 0);
     };
-    const watch = (path: string, kind: SiteKind) => onSnapshot(collection(db, path), { includeMetadataChanges: true }, snapshot => {
-      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-      for (const change of snapshot.docChanges({ includeMetadataChanges: true })) {
-        if (change.type === 'removed') continue;
-        const d = change.doc.data(), id = change.doc.id;
-        if (kind === 'event' && canQr) { if (d.endsAt) eventEnds.set(id, Date.parse(d.endsAt)); else eventEnds.delete(id); }
-        if (kind === 'event' && !canEvents) continue;
-        if (kind === 'qr') { if (!['approved', 'closed'].includes(d.status)) continue; qrExpiries.set(id, d.expiresAt.toMillis()); }
-        const version = `${d.updatedAt?.toMillis()}:${kind === 'qr' && d.expiresAt.toMillis() <= Date.now() ? 'expired' : ''}`;
-        const jobKey = `${kind}__${id}`;
-        if (completed.get(jobKey) !== version) queue.set(jobKey, { kind, id, version });
-      }
-      // Etkinlik iptali/bitişi ACTOR oturumunda QR'ı da kapatır.
-      if (kind === 'event' && canQr) for (const [id] of qrExpiries) queue.set(`qr__${id}`, { kind: 'qr', id, version: `event-${Date.now()}` });
-      void run();
-    }, e => { if (!cancelled) setState(s => ({ ...s, error: siteConnectionError(e) })); });
+    const watch = (path: string, kind: SiteKind) => {
+      // Atlanan (önbellek veya bekleyen yazma) görüntüdeki kayıtlar sonraki docChanges içinde yeniden gelmez;
+      // bu yüzden ilk kesin görüntüde kayıtların tamamına bakılır. Aktarılmış sürümler `completed` ile elenir.
+      let missed = true;
+      return onSnapshot(collection(db, path), { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) { missed = true; return; }
+        const docs = missed ? snapshot.docs : snapshot.docChanges({ includeMetadataChanges: true }).filter(change => change.type !== 'removed').map(change => change.doc);
+        missed = false;
+        for (const source of docs) {
+          const d = source.data(), id = source.id;
+          if (kind === 'event' && canQr) { if (d.endsAt) eventEnds.set(id, Date.parse(d.endsAt)); else eventEnds.delete(id); }
+          if (kind === 'event' && !canEvents) continue;
+          if (kind === 'qr') { if (!['approved', 'closed'].includes(d.status)) continue; qrExpiries.set(id, d.expiresAt.toMillis()); }
+          const version = `${d.updatedAt?.toMillis()}:${kind === 'qr' && d.expiresAt.toMillis() <= Date.now() ? 'expired' : ''}`;
+          const jobKey = `${kind}__${id}`;
+          if (completed.get(jobKey) !== version) queue.set(jobKey, { kind, id, version });
+        }
+        // Etkinlik iptali/bitişi ACTOR oturumunda QR'ı da kapatır.
+        if (kind === 'event' && canQr) for (const [id] of qrExpiries) queue.set(`qr__${id}`, { kind: 'qr', id, version: `event-${Date.now()}` });
+        void run();
+      }, e => { if (!cancelled) setState(s => ({ ...s, error: siteConnectionError(e) })); });
+    };
     const stops = [canEvents || canQr ? watch('events', 'event') : null, canAnnouncements ? watch('siteAnnouncements', 'announcement') : null, canQr ? watch('eventPointRequests', 'qr') : null].filter(Boolean);
     const timer = window.setInterval(() => {
       for (const [id, expiresAt] of qrExpiries) if (Math.min(expiresAt, eventEnds.get(id) || Infinity) <= Date.now()) {

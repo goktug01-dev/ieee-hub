@@ -14,3 +14,6 @@ ui-debug.log*
 *.local
 .tools/
 apps/hub/smoke-shots/
+
+# graphify bilgi grafiği çıktısı
+graphify-out/

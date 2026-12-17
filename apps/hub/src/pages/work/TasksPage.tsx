@@ -22,24 +22,35 @@ import {
 } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { IconEdit, IconPlus, IconSearch } from '@tabler/icons-react';
-import { addDoc, collection, doc, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
 import { MetaBadge, dueInfo } from '../../components/MetaBadge';
 import { TaskDrawer, canManageTask } from '../../components/TaskDrawer';
 import { TaskModal } from '../../components/TaskModal';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
 import { hasPermission, hasUnitPermission, isUnitMember } from '../../lib/access';
 import { fmtDate } from '../../lib/format';
-import { useCollection } from '../../lib/hooks';
+import { useCollection, useCounts, useDoc, usePagedCollection } from '../../lib/hooks';
 import { useActiveMembers } from '../../lib/members';
 import { updateTask } from '../../lib/ops';
 import { PROJECT_STATUS, TASK_PRIORITY, TASK_STATUS } from '../../lib/opsLabels';
 import type { Project, ProjectStatus, Task, TaskStatus } from '../../lib/opsTypes';
 import { useOrg } from '../../lib/org';
 import type { WithId } from '../../lib/types';
+import {
+  OPEN_TASK_STATUSES,
+  closedTasksOf,
+  openTasksOf,
+  projectTasks,
+  uniqueTasks,
+  unitClosedProjects,
+  unitDoneTasks,
+  unitOpenProjects,
+  unitOpenTasks,
+} from '../../lib/workLists';
 
 const BOARD_COLUMNS: TaskStatus[] = ['todo', 'in_progress', 'blocked', 'done'];
 
@@ -104,12 +115,9 @@ export function TasksPage() {
     if (!unitId && unitChoices.length) setUnitId(params.get('birim') ?? unitChoices[0].value);
   }, [unitChoices, unitId, params]);
 
-  const mine = useCollection<Task>('tasks', [where('assigneeUid', '==', user!.uid)], `mine-${user!.uid}`);
-  const supporting = useCollection<Task>('tasks', [where('supporterUids', 'array-contains', user!.uid)], `sup-${user!.uid}`);
-  const board = useCollection<Task>(unitId ? 'tasks' : null, [where('unitId', '==', unitId)], `board-${unitId}`);
-
-  const allLoaded = [...mine.data, ...supporting.data, ...board.data];
-  const selected = allLoaded.find((t) => t.id === selectedId) ?? null;
+  // Açık çekmece, görev tamamlanıp açık listeden çıksa da görünür kalır.
+  const opened = useDoc<Task>(selectedId ? `tasks/${selectedId}` : null).data;
+  const selected = opened?.id === selectedId ? opened : null;
 
   const canCreate = units.some((u) => canManageTask(access, u.id));
   const changeUnit = (value: string | null) => {
@@ -140,14 +148,14 @@ export function TasksPage() {
         </Tabs.List>
 
         <Tabs.Panel value="benim">
-          <MyTasks tasks={[...mine.data, ...supporting.data.filter((s) => !mine.data.some((m) => m.id === s.id))]} loading={mine.loading} onOpen={setSelectedId} />
+          <MyTasks uid={user!.uid} onOpen={setSelectedId} />
         </Tabs.Panel>
 
         <Tabs.Panel value="pano">
           {unitChoices.length === 0 ? (
             <EmptyState title="Görevli olduğunuz bir birim yok" description="Birim panoları, birimde görevi olan kişilere açıktır." />
           ) : (
-            <Board unitId={unitId} setUnitId={changeUnit} unitChoices={unitChoices} tasks={board.data} loading={board.loading} onOpen={setSelectedId} />
+            <Board unitId={unitId} setUnitId={changeUnit} unitChoices={unitChoices} onOpen={setSelectedId} />
           )}
         </Tabs.Panel>
 
@@ -155,7 +163,7 @@ export function TasksPage() {
           {unitChoices.length === 0 ? (
             <EmptyState title="Görevli olduğunuz bir birim yok" />
           ) : (
-            <Projects unitId={unitId} setUnitId={changeUnit} unitChoices={unitChoices} tasks={board.data} />
+            <Projects unitId={unitId} setUnitId={changeUnit} unitChoices={unitChoices} refresh={String(newOpen)} />
           )}
         </Tabs.Panel>
       </Tabs>
@@ -166,39 +174,67 @@ export function TasksPage() {
   );
 }
 
-function MyTasks({ tasks, loading, onOpen }: { tasks: WithId<Task>[]; loading: boolean; onOpen: (id: string) => void }) {
+function TaskSection({ title, list, color, onOpen }: { title: string; list: WithId<Task>[]; color?: string; onOpen: (id: string) => void }) {
+  if (!list.length) return null;
+  return (
+    <Stack gap="xs">
+      <Text fw={600} c={color}>
+        {title} ({list.length})
+      </Text>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+        {list.map((t) => (
+          <TaskCard key={t.id} t={t} onOpen={() => onOpen(t.id)} />
+        ))}
+      </SimpleGrid>
+    </Stack>
+  );
+}
+
+/** Biten görevler yalnız istenince okunur. Sorumlu ve destek veren sorguları birlikte sayfalanır. */
+function MyClosedTasks({ uid, onOpen }: { uid: string; onOpen: (id: string) => void }) {
+  const mine = usePagedCollection<Task>('tasks', closedTasksOf('assignee', uid), `mine-closed-${uid}`);
+  const supporting = usePagedCollection<Task>('tasks', closedTasksOf('supporter', uid), `sup-closed-${uid}`);
+  if (mine.loading || supporting.loading) return <SectionLoader />;
+  const list = uniqueTasks(mine.data, supporting.data).sort((a, b) => (b.updatedAt?.toMillis() ?? Infinity) - (a.updatedAt?.toMillis() ?? Infinity));
+  const error = mine.error ?? supporting.error;
+  const paging = {
+    hasMore: mine.hasMore || supporting.hasMore,
+    loadingMore: mine.loadingMore || supporting.loadingMore,
+    loadMore: () => {
+      mine.loadMore();
+      supporting.loadMore();
+    },
+  };
+  return (
+    <Stack>
+      <ErrorAlert error={error} />
+      <TaskSection title="Tamamlanan / iptal" list={list} onOpen={onOpen} />
+      {list.length > 0 ? <LoadMore list={paging}>{list.length} tamamlanan veya iptal edilen görev gösteriliyor</LoadMore> : !error && <EmptyState title="Tamamlanan görev yok" />}
+    </Stack>
+  );
+}
+
+function MyTasks({ uid, onOpen }: { uid: string; onOpen: (id: string) => void }) {
   const [showDone, setShowDone] = useState(false);
-  if (loading) return <SectionLoader />;
-  const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled').sort(sortTasks);
+  const mine = useCollection<Task>('tasks', openTasksOf('assignee', uid), `mine-open-${uid}`);
+  const supporting = useCollection<Task>('tasks', openTasksOf('supporter', uid), `sup-open-${uid}`);
+  if (mine.loading || supporting.loading) return <SectionLoader />;
+  const error = mine.error ?? supporting.error;
+  const open = uniqueTasks(mine.data, supporting.data).sort(sortTasks);
   const overdue = open.filter((t) => dueInfo(t.dueDate, false)?.color === 'red');
   const soon = open.filter((t) => !overdue.includes(t) && t.dueDate && new Date(t.dueDate).getTime() - Date.now() < 7 * 864e5);
   const rest = open.filter((t) => !overdue.includes(t) && !soon.includes(t));
-  const done = tasks.filter((t) => t.status === 'done' || t.status === 'cancelled');
-  if (!tasks.length) return <EmptyState title="Size atanmış görev yok" description="Birim yöneticiniz görev atadığında burada görünür." />;
-  const Section = ({ title, list, color }: { title: string; list: WithId<Task>[]; color?: string }) =>
-    list.length ? (
-      <Stack gap="xs">
-        <Text fw={600} c={color}>
-          {title} ({list.length})
-        </Text>
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-          {list.map((t) => (
-            <TaskCard key={t.id} t={t} onOpen={() => onOpen(t.id)} />
-          ))}
-        </SimpleGrid>
-      </Stack>
-    ) : null;
   return (
     <Stack gap="lg">
-      <Section title="Gecikenler" list={overdue} color="red" />
-      <Section title="Bu hafta" list={soon} />
-      <Section title="Diğer açık görevler" list={rest} />
-      {done.length > 0 && (
-        <Anchor component="button" size="sm" onClick={() => setShowDone((x) => !x)}>
-          {showDone ? 'Tamamlananları gizle' : `Tamamlananları göster (${done.length})`}
-        </Anchor>
-      )}
-      {showDone && <Section title="Tamamlanan / iptal" list={done} />}
+      <ErrorAlert error={error} />
+      {!open.length && !error && <EmptyState title="Açık göreviniz yok" description="Birim yöneticiniz görev atadığında burada görünür." />}
+      <TaskSection title="Gecikenler" list={overdue} color="red" onOpen={onOpen} />
+      <TaskSection title="Bu hafta" list={soon} onOpen={onOpen} />
+      <TaskSection title="Diğer açık görevler" list={rest} onOpen={onOpen} />
+      <Anchor component="button" size="sm" onClick={() => setShowDone((x) => !x)}>
+        {showDone ? 'Tamamlananları gizle' : 'Tamamlananları göster'}
+      </Anchor>
+      {showDone && <MyClosedTasks uid={uid} onOpen={onOpen} />}
     </Stack>
   );
 }
@@ -207,15 +243,11 @@ function Board({
   unitId,
   setUnitId,
   unitChoices,
-  tasks,
-  loading,
   onOpen,
 }: {
   unitId: string | null;
   setUnitId: (v: string | null) => void;
   unitChoices: { value: string; label: string }[];
-  tasks: WithId<Task>[];
-  loading: boolean;
   onOpen: (id: string) => void;
 }) {
   const { access } = useAuth();
@@ -225,8 +257,19 @@ function Board({
   const [priority, setPriority] = useState<string | null>(null);
   const canManage = unitId ? canManageTask(access, unitId) : false;
 
+  // Açık görevlerin tamamı, tamamlananların en yenileri okunur. Arama veya filtre kullanılırken tamamlananların
+  // tümü okunur; aksi halde yüklenmemiş bir görev sonuçta görünmezdi.
+  const filtering = !!(q.trim() || assignee || priority);
+  const path = unitId ? 'tasks' : null;
+  const open = useCollection<Task>(path, unitOpenTasks(unitId ?? ''), `board-open-${unitId}`);
+  const recentDone = usePagedCollection<Task>(filtering ? null : path, unitDoneTasks(unitId ?? ''), `board-done-${unitId}`);
+  const allDone = useCollection<Task>(filtering ? path : null, unitDoneTasks(unitId ?? ''), `board-done-all-${unitId}`);
+  const done = filtering ? allDone : recentDone;
+  const loading = open.loading || done.loading;
+  const error = open.error ?? done.error;
+  const tasks = uniqueTasks(open.data, done.data);
+
   const filtered = tasks
-    .filter((t) => t.status !== 'cancelled')
     .filter((t) => !assignee || t.assigneeUid === assignee)
     .filter((t) => !priority || t.priority === priority)
     .filter((t) => !q || `${t.code} ${t.title} ${t.assigneeName}`.toLocaleLowerCase('tr').includes(q.toLocaleLowerCase('tr')))
@@ -245,6 +288,11 @@ function Board({
     }
   };
 
+  const doneCount = filtered.filter((t) => t.status === 'done').length;
+  const more = !filtering && (recentDone.hasMore || recentDone.loadingMore) && (
+    <LoadMore list={recentDone}>{doneCount} tamamlanan görev gösteriliyor</LoadMore>
+  );
+
   return (
     <Stack>
       <Group wrap="wrap">
@@ -262,6 +310,7 @@ function Board({
         />
         <SegmentedControl value={view} onChange={setView} data={[{ value: 'kanban', label: 'Pano' }, { value: 'liste', label: 'Liste' }]} />
       </Group>
+      <ErrorAlert error={error} />
       {loading ? (
         <SectionLoader />
       ) : view === 'kanban' ? (
@@ -284,12 +333,14 @@ function Board({
                     <MetaBadge map={TASK_STATUS} value={s} />
                     <Text size="sm" c="dimmed">
                       {col.length}
+                      {s === 'done' && more ? '+' : ''}
                     </Text>
                   </Group>
                   <Stack gap="xs" mih={80}>
                     {col.map((t) => (
                       <TaskCard key={t.id} t={t} onOpen={() => onOpen(t.id)} draggable={canManage} />
                     ))}
+                    {s === 'done' && more}
                   </Stack>
                 </Paper>
               );
@@ -340,6 +391,7 @@ function Board({
           </Table>
         </Table.ScrollContainer>
       )}
+      {!loading && view === 'liste' && more}
       {canManage && view === 'kanban' && (
         <Text size="xs" c="dimmed">
           İpucu: Kartları sütunlar arasında sürükleyerek durumunu değiştirebilirsiniz.
@@ -349,23 +401,47 @@ function Board({
   );
 }
 
+/** Görevleri indirmeden sayar. `refresh` değişince yeniden sayılır. */
+function ProjectProgress({ unitId, projectId, refresh }: { unitId: string; projectId: string; refresh: string }) {
+  const { data, error } = useCounts(
+    {
+      done: { path: 'tasks', constraints: projectTasks(unitId, projectId, ['done']) },
+      open: { path: 'tasks', constraints: projectTasks(unitId, projectId, OPEN_TASK_STATUSES) },
+    },
+    `project-${unitId}-${projectId}-${refresh}`,
+  );
+  const total = data ? data.done + data.open : 0;
+  return (
+    <>
+      <Text size="xs" c="dimmed" mt="sm">
+        {data ? `${data.done}/${total} görev tamamlandı` : error ? 'Görev sayısı alınamadı' : 'Görevler sayılıyor…'}
+      </Text>
+      <Progress value={data && total ? Math.round((data.done / total) * 100) : 0} mt={4} />
+    </>
+  );
+}
+
 const EMPTY_PROJECT = { name: '', goal: '', ownerUid: '', status: 'planning' as ProjectStatus, startDate: null as string | null, endDate: null as string | null, fileLink: '', closingNote: '' };
 
 function Projects({
   unitId,
   setUnitId,
   unitChoices,
-  tasks,
+  refresh,
 }: {
   unitId: string | null;
   setUnitId: (v: string | null) => void;
   unitChoices: { value: string; label: string }[];
-  tasks: WithId<Task>[];
+  refresh: string;
 }) {
   const { access, user } = useAuth();
   const { unitName } = useOrg();
   const { options, nameOf } = useActiveMembers();
-  const projects = useCollection<Project>(unitId ? 'projects' : null, [where('unitId', '==', unitId)], `proj-${unitId}`);
+  const [closed, setClosed] = useState(false);
+  const path = unitId ? 'projects' : null;
+  const openProjects = useCollection<Project>(closed ? null : path, unitOpenProjects(unitId ?? ''), `proj-open-${unitId}`);
+  const closedProjects = usePagedCollection<Project>(closed ? path : null, unitClosedProjects(unitId ?? ''), `proj-closed-${unitId}`);
+  const projects = closed ? closedProjects : openProjects;
   const [edit, setEdit] = useState<{ id: string | null; data: typeof EMPTY_PROJECT } | null>(null);
   const canManage = unitId ? hasUnitPermission(access, unitId, 'unit.manage', 'work.manageAll') : false;
 
@@ -385,23 +461,24 @@ function Projects({
   return (
     <Stack>
       <Group justify="space-between">
-        <Select data={unitChoices} value={unitId} onChange={setUnitId} searchable w={260} allowDeselect={false} />
+        <Group wrap="wrap">
+          <Select data={unitChoices} value={unitId} onChange={setUnitId} searchable w={260} allowDeselect={false} />
+          <SegmentedControl value={closed ? 'kapanan' : 'suren'} onChange={(v) => setClosed(v === 'kapanan')} data={[{ value: 'suren', label: 'Süren' }, { value: 'kapanan', label: 'Kapanan' }]} />
+        </Group>
         {canManage && (
           <Button leftSection={<IconPlus size={16} />} onClick={() => setEdit({ id: null, data: { ...EMPTY_PROJECT, ownerUid: user!.uid } })}>
             Yeni proje
           </Button>
         )}
       </Group>
+      <ErrorAlert error={projects.error} />
       {projects.loading ? (
         <SectionLoader />
       ) : projects.data.length === 0 ? (
-        <EmptyState title="Bu birimde proje yok" />
+        !projects.error && <EmptyState title={closed ? 'Bu birimde kapanan proje yok' : 'Bu birimde süren proje yok'} />
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
           {projects.data.map((p) => {
-            const pt = tasks.filter((t) => t.projectId === p.id && t.status !== 'cancelled');
-            const done = pt.filter((t) => t.status === 'done').length;
-            const pct = pt.length ? Math.round((done / pt.length) * 100) : 0;
             return (
               <Card key={p.id}>
                 <Group justify="space-between" wrap="nowrap">
@@ -432,10 +509,7 @@ function Projects({
                     {p.goal}
                   </Text>
                 )}
-                <Text size="xs" c="dimmed" mt="sm">
-                  {done}/{pt.length} görev tamamlandı
-                </Text>
-                <Progress value={pct} mt={4} />
+                <ProjectProgress unitId={unitId!} projectId={p.id} refresh={refresh} />
                 {p.fileLink && (
                   <Anchor href={p.fileLink} target="_blank" size="xs" mt="xs">
                     Proje dosyaları
@@ -446,6 +520,7 @@ function Projects({
           })}
         </SimpleGrid>
       )}
+      {closed && projects.data.length > 0 && <LoadMore list={closedProjects}>{projects.data.length} kapanan proje gösteriliyor</LoadMore>}
       <Modal opened={!!edit} onClose={() => setEdit(null)} title={edit?.id ? 'Projeyi düzenle' : 'Yeni proje'} size="lg">
         {edit && (
           <Stack>

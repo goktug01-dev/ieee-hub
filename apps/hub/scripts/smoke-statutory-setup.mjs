@@ -21,6 +21,13 @@ try {
   await setDoc(doc(db,'roles','review-advisor'),{name:'Akademik Danışman',scope:'branch',permissions:['governance.read'],active:true,order:99});
   const existing=(await getDocs(collection(db,'assignments'))).docs[0].data();
   await setDoc(doc(db,'assignments','review-advisor'),{...existing,uid:user.uid,memberName:'Görevli Danışman',roleId:'review-advisor',roleName:'Akademik Danışman',unitId:'branch',unitName:'Kol geneli',status:'active',startsAt:Timestamp.fromMillis(Date.now()-3600000),endsAt:Timestamp.fromMillis(Date.now()+86400000)});
+  // Görevli sayılmaması gerekenler: sonlandırılmış, süresi dolmuş ve henüz başlamamış atamalar.
+  const advisorSeat=(await getDoc(doc(db,'assignments','review-advisor'))).data();
+  const hour=3600000,at=ms=>Timestamp.fromMillis(Date.now()+ms);
+  await setDoc(doc(db,'assignments','review-ended'),{...advisorSeat,memberName:'Sonlanan Danışman',status:'ended'});
+  await setDoc(doc(db,'assignments','review-expired'),{...advisorSeat,memberName:'Süresi Dolan Danışman',startsAt:at(-48*hour),endsAt:at(-24*hour)});
+  await setDoc(doc(db,'assignments','review-future'),{...advisorSeat,memberName:'Gelecek Danışman',startsAt:at(24*hour),endsAt:at(48*hour)});
+  await setDoc(doc(db,'assignments','review-leaving'),{...advisorSeat,memberName:'Ayrılan Danışman'});
   const boardsBefore=(await getDoc(doc(db,'settings','boards'))).data();
   await server.listen();
   browser=await chromium.launch({executablePath:process.env.BROWSER_PATH??'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
@@ -29,6 +36,14 @@ try {
   await page.goto('http://127.0.0.1:5186');
   await page.getByText('Ayşe Yılmaz',{exact:true}).click();
   await page.getByRole('button',{name:'Kullanıcı menüsü'}).waitFor();
+  await page.goto('http://127.0.0.1:5186/yonetim/roller');
+  const roleCard=page.locator('.mantine-Card-root').filter({hasText:'Rol kimliği: review-advisor'});
+  await roleCard.getByText('2 aktif atama',{exact:true}).waitFor();
+  assert.match(await roleCard.innerText(),/Görevli Danışman/);
+  assert.doesNotMatch(await roleCard.innerText(),/Sonlanan|Süresi Dolan|Gelecek/,'Yürürlükte olmayan atama görevli sayılmamalı.');
+  await setDoc(doc(db,'assignments','review-leaving'),{status:'ended'},{merge:true});
+  await roleCard.getByText('1 aktif atama',{exact:true}).waitFor();
+  assert.doesNotMatch(await roleCard.innerText(),/Ayrılan/,'Sonlandırılan görev açık sayfada da kalkmalı.');
   await page.goto('http://127.0.0.1:5186/surecler');
   const review=page.getByRole('button',{name:'Eşlemeleri gözden geçir ve yayımla',exact:true});
   await review.waitFor();
@@ -50,7 +65,8 @@ try {
   assert.equal(await review.isEnabled(),true,`Geçerli eşlemelerle gözden geçirme açılmalı: ${await page.getByTestId('statutory-setup').locator('[data-testid^="statutory-role-"]').filter({hasText:'Aktif bir rol ve uygun birim seçin.'}).allTextContents()}; takvim: ${await holidays.inputValue()}`);
   await page.getByTestId('statutory-setup').screenshot({path:out+'desktop.png',animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Mobilde yatay taşma olmamalı.');
+  // Yük altında boyut değişiminden hemen sonra bir kez geçici taşma ölçüldü (neden bulunamadı). Kalıcı taşma hatadır; taşan öğeler yazılır.
+  await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth,null,{timeout:5000}).catch(async()=>assert.fail('Mobilde yatay taşma olmamalı: '+await page.evaluate(()=>[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,8).map(e=>`${e.tagName}.${e.className}`).join(' | '))));
   await page.getByTestId('statutory-setup').screenshot({path:out+'mobile.png',animations:'disabled'});
   await review.click();
   const modal=page.getByRole('dialog');await modal.getByText('Tüzük kurulumunu son kez kontrol et',{exact:true}).waitFor();
@@ -66,5 +82,5 @@ try {
   await page.goto('http://127.0.0.1:5186/yonetim/roller');
   await page.getByText('Rol kimliği: review-advisor',{exact:true}).waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Tüzük kurulumu: aynı adlı rol ayrımı, görevli gösterimi, geçersiz eşleme/tarih, mobil görünüm, son inceleme ve doğru politika kaydı geçti. Kurul ayarları korunuyor.');
+  console.log('Tüzük kurulumu: rol kartlarında ve makamlarda yalnız yürürlükteki atamalar, aynı adlı rol ayrımı, görevli gösterimi, geçersiz eşleme/tarih, mobil görünüm, son inceleme ve doğru politika kaydı geçti. Kurul ayarları korunuyor.');
 } finally {await browser?.close();await server.close();await signOut(auth);await terminate(db);await deleteApp(app);}
