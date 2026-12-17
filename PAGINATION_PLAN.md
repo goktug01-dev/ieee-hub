@@ -1,6 +1,6 @@
 # Sayfalama ve okuma sınırlama yol haritası
 
-Durum: **Faz 1 ve Faz 2 uygulandı, Faz 3 sürüyor (`feat/sayfalama` dalı); Faz 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
+Durum: **Faz 1 ve Faz 2 (`feat/sayfalama` dalı) ile Faz 3 (`feat/donem-okuma` dalı) uygulandı; Faz 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
 
 ## Neden
 
@@ -119,17 +119,25 @@ Kullanıcının göz gezdirdiği listeler:
 
 ## Faz 3 – Toplu hesaplama yapan sayfaları daraltma (en büyük kazanç)
 
-> **Durum (2026-12-17): kısmen uygulandı, `feat/sayfalama` dalında.** Biten: `RolesPage`, `StatutorySetupPanel`, `ActorPage`. Kalan: `ObligationPanel` ve `ReportsPage`.
+> **Durum (2026-12-17): uygulandı.** `RolesPage`, `StatutorySetupPanel` ve `ActorPage` `feat/sayfalama` dalında; `ObligationPanel` ve `ReportsPage` `feat/donem-okuma` dalında. Okuma politikası: [ADR-0049](docs/adr/0049-toplu-hesap-ekranlari-doneme-gore-okur.md).
 >
 > `RolesPage` ve `StatutorySetupPanel`:
 > - İkisi de mevcut ortak `useActiveAssignments()` hook'unu kullanır (`status == 'active'`). Yeni indeks ve kural gerekmedi.
 > - Görünen sonuç değişmedi: iki ekran da sonlandırılmış atamaları zaten istemcide eliyordu. Başlangıç ve bitiş zamanı denetimi istemcide kalır, çünkü süresi dolan kayıt sonlandırılana kadar `active` durumundadır.
 > - Sayfalama eklenmedi: kartlardaki görevli sayısı ve makam seçimi için aktif atamaların tamamı gerekir.
 > - `npm run smoke:statutory` sonlandırılmış, süresi dolmuş, başlamamış ve sayfa açıkken sonlandırılan atamaları iki ekranda sınar.
+>
+> `ObligationPanel` (artık `components/StatutoryObligationPanel.tsx`) ve `ReportsPage`:
+> - Geçmiş kayıtlar dönemle (aylık raporda ayla), açık işler durumla sınırlanır. Yalnız tarihle sınırlamak önceki dönemden kalan işleri gizlerdi.
+> - Raporlar sekme sekme okunur; eskiden sayfa açılınca tüm sekmelerin verisi geliyordu.
+> - Yalnız sayı gereken 12 yer `getCountFromServer` kullanır: 7'si raporlarda, 5'i yıllık dosya sayılarında.
+> - Yükümlülük takibinde dönem seçimi yok; etkin dönem esas alınır. Raporlarda dönem seçimi aylık, dilekçe ve vTools sekmelerindedir.
+> - 4 indeks eklendi: `tasks`, `contentRequests`, `meetings`, `governanceCases`. Kurallar değişmedi.
+> - Davranış değişiklikleri ADR-0049'un "Sonuçlar" bölümündedir.
 
 - **`ObligationPanel` ve `ReportsPage`:**
   - Okuma, seçilen dönemin tarih aralığıyla sınırlanır.
-  - Yalnız sayı gereken yerlerde `getCountFromServer` kullanılır. Bu sayım sorgusu Spark'ta 1.000 kayıt başına 1 okuma sayılır.
+  - Yalnız sayı gereken yerlerde `getCountFromServer` kullanılır. Bu sayım sorgusu Spark'ta 1.000 kayıt başına 1 okuma sayılır. *(Yapıldı.)*
 - **`pages/admin/RolesPage.tsx:43` ve `components/StatutorySetupPanel.tsx:30`:** `assignments` koleksiyonunun tamamı yerine yalnız `status == 'active'` olan atamalar okunur. *(Yapıldı.)*
 - **`pages/ActorPage.tsx:18`:** `events` koleksiyonunun tamamı yerine yalnız bekleyen puan taleplerine ait etkinlikler okunur. *(Faz 2 ile birlikte yapıldı.)*
 

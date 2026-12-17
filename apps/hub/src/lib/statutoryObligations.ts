@@ -9,6 +9,10 @@ export interface ObligationSources {
   meetings: WithId<Meeting>[]; projects: WithId<Project>[]; reports: WithId<ReportSnapshot>[];
   handovers: WithId<Handover>[]; assets: WithId<Asset>[]; members: WithId<Member>[];
   inventory: WithId<InventoryItem>[]; cases: WithId<StatutoryCase>[]; term: WithId<Term> | null;
+  /** Zimmet kontrolünde bakılacak görevler; verilmezse `assignments` kullanılır. */
+  custody?: WithId<Assignment>[];
+  /** Dönemdeki onaylı dosya sayıları; verilirse `cases` sayılmaz. Listede olmayan tür denetlenmemiş sayılır. */
+  annualCounts?: Record<string, number>;
 }
 /** Kaynaklardan her seferinde hesaplanır; eski alarmı kapatmak kaynak yükümlülüğünü gizlemez. */
 export function statutoryObligations(s: ObligationSources, p: StatutoryPolicy, now = Date.now()): StatutoryObligation[] {
@@ -36,7 +40,7 @@ export function statutoryObligations(s: ObligationSources, p: StatutoryPolicy, n
     const start=s.term.startsAt.toMillis(),end=s.term.endsAt.toMillis();
     const count=(kind:string)=>s.cases.filter(c=>c.kind===kind&&c.status==='approved'&&c.updatedAt.toMillis()>=start&&c.updatedAt.toMillis()<=end).length;
     for(const [kind,target,title,article,owner] of [['general_assembly',2,'Genel Kurul', '103','Genel Sekreter'],['audit_period',2,'Denetleme incelemesi','91','Denetleme'],['actor_annual',1,'ACTOR yillik raporu ve nihai yedek','36, 37','ACTOR'],['advisory_annual',1,'Yuksek Istisare Kurulu toplantisi','94','Genel Sekreter'],['annual_plan',1,'Yillik faaliyet plani','54','YK / Genel Sekreter']] as const) {
-      const completed=count(kind);if(completed<target)add(`annual-${kind}`,`${title}: ${completed}/${target}`,article,owner,end,statutoryCasesLink({kind}),'Donem icindeki onayli surec dosyalari sayilir; teslim kaniti ve makam onayi gerekir.');
+      const completed=s.annualCounts?s.annualCounts[kind]:count(kind);if(completed!==undefined&&completed<target)add(`annual-${kind}`,`${title}: ${completed}/${target}`,article,owner,end,statutoryCasesLink({kind}),'Donem icindeki onayli surec dosyalari sayilir; teslim kaniti ve makam onayi gerekir.');
     }
     const lastYk=yk[0]?Date.parse(yk[0].date):0;
     const cash=s.cases.some(c=>c.kind==='finance_balance'&&c.status==='approved'&&c.updatedAt.toMillis()>=lastYk);
@@ -49,6 +53,9 @@ export function statutoryObligations(s: ObligationSources, p: StatutoryPolicy, n
       const days=a.roleId==='actor'?p.limits.actorHandoverDays:a.roleId.includes('techops')?p.limits.technicalHandoverDays:p.limits.electionHandoverDays;
       add(`handover-${a.id}`,`${a.memberName}: devir tutanağı`,a.roleId==='actor'?'37':a.roleId.includes('techops')?'75':'82','Görevli / Denetleme',end+days*DAY,'/devir','Yedek, yıllık rapor, kasa ve zimmet teslim belgeleri tamamlanmalı.');
     }
+  }
+  for(const a of (s.custody??s.assignments).filter(a=>a.status==='ended' && a.endedAt)) {
+    const end=a.endedAt!.toMillis();
     const unreturned=s.assets.filter(v=>v.custodianUid===a.uid && v.status==='assigned');
     if(unreturned.length) add(`assets-${a.id}`,`${a.memberName}: ${unreturned.length} teslim edilmemiş zimmet`,'60-EK','Genel Sekreter / Finansal Direktör',end,'/demirbas','İade hareketi ve tutanak kaydı gerekir; disiplin dosyası ayrı kararla yürür.',true);
   }

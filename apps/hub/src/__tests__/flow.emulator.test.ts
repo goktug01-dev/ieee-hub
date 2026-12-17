@@ -780,4 +780,98 @@ run('uçtan uca dilekçe akışı', () => {
     await as('gs');await decideStatutoryCase(restore,true,'Danışman açık onayı','','https://example.org/danisman');
     await as('uye');await expect(getDocs(collection(db,'events'))).resolves.toBeDefined();
   });
+
+  it('yükümlülük takibi: döneme göre sınırlı okuma, tam okumayla aynı eksikleri bulur', async () => {
+    const { Timestamp } = await import('firebase/firestore');
+    const { countDocs } = await import('../lib/hooks');
+    const q = await import('../lib/obligationQueries');
+    const { statutoryObligations } = await import('../lib/statutoryObligations');
+    const { DEFAULT_STATUTORY_POLICY } = await import('../lib/statuteCatalog');
+    const DAY = 864e5;
+    const now = Date.now();
+    const at = (days: number) => new Date(now + days * DAY);
+    const day = (days: number) => at(days).toISOString().slice(0, 10);
+    const val = (v: unknown): unknown =>
+      v === null ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? { integerValue: String(v) } : typeof v === 'string' ? { stringValue: v }
+        : v instanceof Date ? { timestampValue: v.toISOString() } : Array.isArray(v) ? { arrayValue: { values: v.map(val) } } : { mapValue: { fields: fields(v as object) } };
+    const fields = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, val(v)]));
+    const writes: unknown[] = [];
+    const put = (path: string, data: object) => writes.push({ update: { name: `projects/${PROJECT}/databases/(default)/documents/${path}`, fields: fields(data) } });
+
+    const terms = [
+      { id: 'onceki', name: 'Önceki', status: 'closed', startsAt: Timestamp.fromMillis(now - 400 * DAY), endsAt: Timestamp.fromMillis(now - 41 * DAY) },
+      { id: 'simdi', name: 'Şimdi', status: 'active', startsAt: Timestamp.fromMillis(now - 40 * DAY), endsAt: Timestamp.fromMillis(now + 300 * DAY) },
+    ] as never as Parameters<typeof q.obligationScope>[1];
+    const term = terms[1];
+    const event = (id: string, start: string, done: boolean, extra = {}) =>
+      put(`events/ob-${id}`, { code: id, name: id, unitId: 'cs', status: 'held', startsAt: start, endsAt: start, checklist: { filesArchived: done }, driveLink: done ? 'https://example.org' : '', report: { summary: done ? 'Özet' : '' }, ...extra });
+    event('eski-arsivsiz', day(-900), false);
+    event('eski-tam', day(-900), true);
+    event('eski-ozetsiz', day(-800), true, { report: { summary: '' } });
+    event('yeni-iso', at(-10).toISOString(), false);
+    const ended = (id: string, days: number) => put(`assignments/ob-${id}`, { uid: `ob-${id}`, memberName: id, roleId: 'sayman', roleName: 'Sayman', unitId: 'branch', unitName: 'Kol', status: 'ended', startsAt: at(days - 100), endsAt: null, endedAt: at(days) });
+    ended('donem-sonu', -45); // önceki dönemin sonunda bitti, devri yok
+    ended('devretti', -44);
+    put('handovers/ob-h', { authorUid: 'ob-devretti', roleId: 'sayman', unitId: 'branch', status: 'accepted', updatedAt: at(-30), visibleTo: [] });
+    ended('cok-eski', -900);
+    ended('zimmetli', -950);
+    put('assets/ob-a', { name: 'Kamera', status: 'assigned', custodianUid: 'ob-zimmetli' });
+    put('assets/ob-b', { name: 'Depoda', status: 'available', custodianUid: null });
+    const meeting = (id: string, days: number, data: object) => put(`meetings/ob-${id}`, { unitId: 'branch', title: id, date: day(days), status: 'final', attendeeUids: [], ...data });
+    meeting('yk', -60, { boardId: 'yk' }); // son YK toplantısı dönemden eski
+    meeting('ik', -5, { boardId: 'ik' });
+    meeting('birim', -1, {});
+    const filed = (id: string, kind: string, status: string, days: number, extra = {}) =>
+      put(`governanceCases/ob-${id}`, { kind, title: id, summary: 's', subjectUid: null, unitId: 'branch', confidential: false, step: 0, status, createdBy: 'x', createdAt: at(days), updatedAt: at(days), stageStartedAt: at(days), ...extra });
+    const timed = Object.entries(DEFAULT_STATUTORY_POLICY.flows).find(([, f]) => !f.confidential && f.stages[0].days)![0];
+    filed('eski-acik', timed, 'open', -700);
+    filed('eski-tedbir', 'emergency_access', 'approved', -700);
+    filed('denetim', 'audit_period', 'approved', -20);
+    filed('eski-kurul', 'general_assembly', 'approved', -300);
+    filed('kasa', 'finance_balance', 'approved', -55); // son YK toplantısından sonra, dönemden önce
+    filed('haftalik', 'weekly_report', 'approved', -9, { unitId: 'cs' });
+    put('members/ob-ayrilan', { uid: 'ob-ayrilan', displayName: 'Ayrılan', email: 'a@example.org', status: 'left', createdAt: at(-900), updatedAt: at(-800) });
+    put('inventory/ob-i', { kind: 'system', title: 'Alan adı', fields: { eposta: 'kisi@example.org' } });
+    await commit(writes);
+
+    await as('baskan');
+    const rowsOf = async (path: string, constraints: Parameters<typeof query>[1][] = []) => (await getDocs(query(collection(db, path), ...constraints))).docs.map((d) => ({ id: d.id, ...d.data() })) as never[];
+    const policy = { ...DEFAULT_STATUTORY_POLICY, publishedBy: 'u', publishedAt: Timestamp.now() } as never;
+    const units = await rowsOf('units');
+    const notSecret = [where('confidential', '==', false)];
+    const full = statutoryObligations(
+      {
+        events: await rowsOf('events'), units, assignments: await rowsOf('assignments'), meetings: await rowsOf('meetings'), projects: await rowsOf('projects'), reports: await rowsOf('reports'),
+        handovers: await rowsOf('handovers'), assets: await rowsOf('assets'), members: await rowsOf('members'), inventory: await rowsOf('inventory'), cases: await rowsOf('governanceCases', notSecret), term,
+      },
+      policy, now,
+    );
+
+    const scope = q.obligationScope(term, terms, now);
+    const rows = Object.fromEntries(await Promise.all(Object.entries(scope.queries).map(async ([name, spec]) => [name, spec ? await rowsOf(spec.path, spec.constraints as never[]) : []]))) as Parameters<typeof q.obligationSources>[0];
+    expect(rows.lastYk).toHaveLength(1);
+    expect(rows.meetings.map((m) => m.id)).toEqual(['ob-ik']);
+    expect(rows.events.map((e) => e.id)).not.toContain('ob-eski-tam');
+    expect(rows.openArchives.map((e) => e.id)).not.toContain('ob-eski-tam');
+    const annualCounts = Object.fromEntries(await Promise.all(q.ANNUAL_CASE_KINDS.map(async (kind) => [kind, await countDocs('governanceCases', q.annualCaseConstraints(kind, term))])));
+    expect(annualCounts).toMatchObject({ audit_period: 1, general_assembly: 0 });
+    const bounded = statutoryObligations(
+      q.obligationSources(rows, {
+        units, term, annualCounts,
+        active: await rowsOf('assignments', [where('status', '==', 'active')]),
+        custody: await rowsOf('assignments', [where('uid', 'in', q.custodianUids(rows.assets)), where('status', '==', 'ended')]),
+        filed: await rowsOf('governanceCases', q.filedCaseConstraints(scope.period.from, rows.lastYk[0]?.date) as never[]),
+      }),
+      policy, now,
+    );
+
+    const brief = (list: typeof full) => list.map((o) => `${o.id} ${o.severity} ${o.dueAt}`).sort();
+    // Tek bilinçli fark: iki dönemden eski, devri yapılmamış görevler listelenmez.
+    const dropped = ['digital-ob-cok-eski', 'handover-ob-cok-eski', 'digital-ob-zimmetli', 'handover-ob-zimmetli'];
+    expect(full.filter((o) => dropped.includes(o.id))).toHaveLength(4);
+    expect(brief(bounded)).toEqual(brief(full.filter((o) => !dropped.includes(o.id))));
+    for (const id of ['archive-ob-eski-arsivsiz', 'archive-ob-eski-ozetsiz', 'archive-ob-yeni-iso', 'digital-ob-donem-sonu', 'assets-ob-zimmetli', 'case-ob-eski-acik', 'ratify-ob-eski-tedbir', 'retention-ob-ayrilan', 'ownership-ob-i'])
+      expect(bounded.map((o) => o.id)).toContain(id);
+    for (const id of ['digital-ob-devretti', 'cash-meeting', 'archive-ob-eski-tam']) expect(bounded.map((o) => o.id)).not.toContain(id);
+  });
 });

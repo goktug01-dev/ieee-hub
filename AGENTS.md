@@ -1,8 +1,10 @@
 # AI devir notu — IEEE İKÇÜ Hub
 
-Bu dosya, bu depoda çalışacak **AI asistanları** (Claude Code, Codex, Cursor, Copilot vb.) ve onları kullanan geliştiriciler içindir. Çalışmaya başlamadan önce tamamını okuyun. Son güncelleme: 2026-11-27.
+Bu dosya, bu depoda çalışacak **AI asistanları** (Claude Code, Codex, Cursor, Copilot vb.) ve onları kullanan geliştiriciler içindir. Çalışmaya başlamadan önce tamamını okuyun. Son güncelleme: 2026-12-17.
 
-## Güncel devam noktası (2026-11-27)
+## Güncel devam noktası (2026-12-17)
+
+- Okuma sınırlama (`PAGINATION_PLAN.md`): Faz 1–2 `feat/sayfalama`, Faz 3 `feat/donem-okuma` dalında; ikisi de henüz yayımlanmadı. Raporlar ve yükümlülük takibi geçmişi dönemle, açık işleri durumla sınırlar (ADR-0049); yeni yükümlülük türü eklerken kaynağını bu ayrıma ve `flow.emulator.test.ts` karşılaştırmasına ekleyin. Emülatör eksik indeksi yakalamaz: yayında önce indeksler, sonra arayüz.
 
 - Süreç takibindeki Genel Kurul/Denetleme/ACTOR vb. kartlar boş `/surecler` bağlantısı ve kontrolsüz sekme nedeniyle tıklanınca yerinde kalıyordu. Sekme, süreç türü filtresi ve açık dosya URL ile yönetilir. Kart ilgili türe/birim/kişiye yönlendirir; yeni form o bağlamla açılır. Kişisel `/itirazlar` sayfası kendi yolunda kalır. `smoke:statutory-navigation` bu kartlara gerçekten tıklar, dosya oluşturur ve yenileme/geri/mobil/kişisel başvuru akışını sınar; yalnız sayfa açan genel tarama bu hatayı yakalamamıştı. Kurallar ve makam onayları değiştirilmedi.
 

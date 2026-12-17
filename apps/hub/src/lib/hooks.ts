@@ -57,13 +57,13 @@ export function useDoc<T>(path: string | null): State<WithId<T> | null> {
  */
 export function useCollection<T>(
   path: string | null,
-  constraints: QueryConstraint[] = [],
+  constraints: ListConstraint[] = [],
   key = '',
 ): State<WithId<T>[]> {
   const [state, setState] = useState<State<WithId<T>[]>>({ data: [], loading: !!path, error: null });
 
   const q = useMemo<Query<DocumentData> | null>(
-    () => (path ? query(collection(db, path), ...constraints) : null),
+    () => (path ? buildQuery(path, constraints) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [path, key],
   );
@@ -112,6 +112,36 @@ export function useCount(path: string, constraints: ListConstraint[], key: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, key]);
   return count;
+}
+
+/**
+ * Birden çok sayımı birlikte tutar; hepsi gelmeden `data` null kalır. Rapor gibi sayının kendisinin sonuç olduğu yerler içindir:
+ * hata gizlenmez, eksik sayım sıfır sanılmaz. Tanımı null olan sayım (yetki yok) 0 döner. Canlı değildir; `key` değişince yenilenir.
+ */
+export function useCounts<K extends string>(specs: Record<K, { path: string; constraints: ListConstraint[] } | null>, key: string): State<Record<K, number> | null> {
+  const [state, setState] = useState<{ key: string; data: Record<K, number> | null; error: Error | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const names = Object.keys(specs) as K[];
+    Promise.all(
+      names.map((name) => {
+        const spec = specs[name];
+        return spec ? countDocs(spec.path, spec.constraints) : 0;
+      }),
+    ).then(
+      (counts) => live && setState({ key, data: Object.fromEntries(names.map((name, i) => [name, counts[i]])) as Record<K, number>, error: null }),
+      (error: Error) => {
+        console.error('Kayıt sayısı alınamadı', key, error);
+        if (live) setState({ key, data: null, error });
+      },
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const current = state?.key === key ? state : null;
+  return { data: current?.data ?? null, error: current?.error ?? null, loading: !current };
 }
 
 /** Sayfalı listelerde bir "sayfa"nın varsayılan kayıt sayısı. */
