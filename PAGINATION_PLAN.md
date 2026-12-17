@@ -42,7 +42,7 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
-> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage` ve `EventsPage` bağlandı. Kalan: 10 liste.**
+> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage` ve `AssetsPage` bağlandı. Kalan: 8 liste.**
 >
 > `AssignmentsPage`:
 > - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
@@ -56,9 +56,20 @@ Kullanıcının göz gezdirdiği listeler:
 > - Görünüm mantığı `lib/eventLists.ts` içindedir. Ana liste `startsAt` ile sayfalanır; tarihsizler, bekleyen öneriler ve erken kapananlar ayrı küçük sorgularla gelir.
 > - Takvim yalnız görünen ayı okur; `.ics` aktarımı tüm kayıtları yalnız tıklamada okur. 3 `events` indeksi eklendi.
 >
+> `ContentPage`:
+> - Sorgular `lib/contentLists.ts` içindedir ve yalnız açık sekmede dinlenir. Panoda bekleyen işlerin tamamı okunur, yalnız "Yayımlandı" sütunu sayfalanır.
+> - "Taleplerim ve birimim" tek bir `or()` sorgusudur (kendi talepleri veya yönettiği birimler). Birim onayı bekleyenler ayrı sorguyla her zaman listede tutulur.
+> - Takvim yalnız görünen ayı okur. Açılan talep kendi belgesinden okunur. 3 `contentRequests` indeksi eklendi.
+> - Yeni talep penceresindeki etkinlik listesi hâlâ tüm etkinlikleri okur (Faz 4).
+>
+> `AssetsPage`:
+> - Durum filtresi sunucuda, sayaçlar `countDocs` ile. Arama ve CSV seçili durumdaki tüm kayıtları kapsar; bunlar yalnız arama yapılınca veya CSV'ye tıklanınca okunur. İndeks: `status + updatedAt`.
+> - QR etiketi bağlantısı (`?varlik=`) kaydı doğrudan okur; kayıt ilk sayfada olmasa da açılır.
+>
 > Genel:
 > - Ortak liste altı `components/ui.tsx` içindeki `LoadMore` bileşenidir.
 > - Öğrenilen ders: sıralama, görünümün anlamına uymalı. `createdAt` ile sayfalamak, çok önce oluşturulmuş yaklaşan bir etkinliği ilk sayfadan düşürürdü.
+> - Öğrenilen ders: işlem bekleyen kayıtlar sayfalama yüzünden gizlenmemeli; ayrı ve küçük bir sorguyla her zaman gösterilmeli.
 > - Öğrenilen ders: liste filtreleri istemcideyse sayfalamadan önce sunucuya taşınmalı. Aksi halde yüklenmemiş kayıtlar filtrede görünmez.
 
 | Dosya | Okunan koleksiyon |

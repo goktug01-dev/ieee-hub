@@ -8,10 +8,17 @@ import {
   query,
   type DocumentData,
   type Query,
+  type QueryCompositeFilterConstraint,
   type QueryConstraint,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import type { WithId } from './types';
+
+/** Sorgu kısıtı; `or()` / `and()` birleşik süzgeci de olabilir (o durumda düz `where` ile karıştırılmaz). */
+export type ListConstraint = QueryConstraint | QueryCompositeFilterConstraint;
+
+// SDK tipi birleşik süzgeci ayrı bir imzada ister; çalışma anında ikisi aynı listede verilebilir.
+const buildQuery = (path: string, constraints: ListConstraint[]) => query(collection(db, path), ...(constraints as QueryConstraint[]));
 
 interface State<T> {
   data: T;
@@ -86,8 +93,25 @@ export function useCollection<T>(
 }
 
 /** Kayıtları indirmeden sunucuda sayar (1.000 kayıt başına 1 okuma). Canlı değildir. */
-export async function countDocs(path: string, constraints: QueryConstraint[] = []): Promise<number> {
-  return (await getCountFromServer(query(collection(db, path), ...constraints))).data().count;
+export async function countDocs(path: string, constraints: ListConstraint[] = []): Promise<number> {
+  return (await getCountFromServer(buildQuery(path, constraints))).data().count;
+}
+
+/** `countDocs` sonucunu tutar; `key` değişince yeniden sayar. Sayı yardımcı bilgidir: alınamazsa undefined kalır. */
+export function useCount(path: string, constraints: ListConstraint[], key: string): number | undefined {
+  const [count, setCount] = useState<number>();
+  useEffect(() => {
+    let live = true;
+    countDocs(path, constraints).then(
+      (n) => live && setCount(n),
+      (e) => console.warn('Kayıt sayısı alınamadı', path, e),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, key]);
+  return count;
 }
 
 /** Sayfalı listelerde bir "sayfa"nın varsayılan kayıt sayısı. */
@@ -100,14 +124,14 @@ export const DEFAULT_PAGE_SIZE = 25;
  */
 export function pagedQuery(
   path: string,
-  constraints: QueryConstraint[],
+  constraints: ListConstraint[],
   pages: number,
   pageSize: number = DEFAULT_PAGE_SIZE,
 ): Query<DocumentData> {
   if (constraints.some((c) => c.type === 'limit' || c.type === 'limitToLast')) {
     throw new Error('pagedQuery: limit kısıtı verilmez; pencereyi sayfa sayısı belirler.');
   }
-  return query(collection(db, path), ...constraints, limit(windowSize(pages, pageSize) + 1));
+  return buildQuery(path, [...constraints, limit(windowSize(pages, pageSize) + 1)]);
 }
 
 /** Sorgudan dönen kayıtları görünen pencereye kırpar ve devamı olup olmadığını söyler. */
@@ -142,7 +166,7 @@ export interface PagedState<T> extends State<WithId<T>[]> {
  */
 export function usePagedCollection<T>(
   path: string | null,
-  constraints: QueryConstraint[] = [],
+  constraints: ListConstraint[] = [],
   key = '',
   pageSize: number = DEFAULT_PAGE_SIZE,
 ): PagedState<T> {

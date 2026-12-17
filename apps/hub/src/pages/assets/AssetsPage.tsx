@@ -16,14 +16,15 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { IconDownload, IconEdit, IconHistory, IconPlus, IconQrcode, IconSearch } from '@tabler/icons-react';
-import { orderBy, where } from 'firebase/firestore';
-import { useEffect, useMemo, useState } from 'react';
+import { collection, doc, getDoc, getDocsFromServer, orderBy, query, where } from 'firebase/firestore';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
+import { db } from '../../firebase';
 import { createAsset, downloadAssetQr, updateAsset, type AssetInput } from '../../lib/assets';
 import { fmtDateTime } from '../../lib/format';
-import { useCollection } from '../../lib/hooks';
+import { countDocs, useCollection, usePagedCollection } from '../../lib/hooks';
 import { useActiveMembers } from '../../lib/members';
 import { downloadText, toCsv } from '../../lib/ops';
 import type { Asset, AssetCondition, AssetMovement, AssetStatus } from '../../lib/opsTypes';
@@ -33,6 +34,7 @@ import type { WithId } from '../../lib/types';
 const STATUS: Record<AssetStatus, { label: string; color: string }> = {
   available: { label: 'Müsait', color: 'green' }, assigned: { label: 'Zimmetli', color: 'blue' }, maintenance: { label: 'Bakımda', color: 'orange' }, lost: { label: 'Kayıp', color: 'red' }, retired: { label: 'Hurda / kullanım dışı', color: 'gray' },
 };
+const STATUSES = Object.keys(STATUS) as AssetStatus[];
 const CONDITION: Record<AssetCondition, string> = { good: 'İyi', needs_service: 'Servis gerekli', damaged: 'Hasarlı' };
 const MOVEMENT: Record<string, string> = { create: 'Kayıt', update: 'Güncelleme', assign: 'Zimmet', return: 'İade', move: 'Konum değişikliği', maintenance: 'Bakım', lost: 'Kayıp', retire: 'Kullanım dışı' };
 
@@ -44,29 +46,71 @@ const empty = (): AssetInput => ({
 export function AssetsPage() {
   const { can } = useAuth();
   const canManage = can('inventory.manage') || can('finance.manage') || can('secretary.ledger.manage');
-  const assets = useCollection<Asset>('assets', [orderBy('updatedAt', 'desc')], 'assets');
   const [params] = useSearchParams();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ item: WithId<Asset> | null; value: AssetInput; note: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [history, setHistory] = useState<WithId<Asset> | null>(null);
 
-  useEffect(() => {
-    const id = params.get('varlik');
-    if (id && assets.data.length) setHistory(assets.data.find((item) => item.id === id) ?? null);
-  }, [params, assets.data]);
+  // Durum filtresi sunucuda uygulanır. Arama seçili durumdaki tüm kayıtlarda yapılmalıdır (Firestore alt metin
+  // araması yapmaz); tamamı yalnız arama kutusu doluyken okunur.
+  const needle = search.trim().toLocaleLowerCase('tr-TR');
+  const constraints = [...(status ? [where('status', '==', status)] : []), orderBy('updatedAt', 'desc')];
+  const paged = usePagedCollection<Asset>(needle ? null : 'assets', constraints, `assets|${status ?? ''}`);
+  const searched = useCollection<Asset>(needle ? 'assets' : null, constraints, `assets-search|${status ?? ''}`);
+  const assets = needle ? searched : paged;
+  const matches = (asset: Asset) => !needle || [asset.code, asset.name, asset.category, asset.serialNo, asset.location, asset.custodianName].some((value) => value.toLocaleLowerCase('tr-TR').includes(needle));
+  const rows = assets.data.filter(matches);
 
-  const filtered = useMemo(() => assets.data.filter((asset) => {
-    const needle = search.toLocaleLowerCase('tr-TR');
-    return (!status || asset.status === status) && (!needle || [asset.code, asset.name, asset.category, asset.serialNo, asset.location, asset.custodianName].some((value) => value.toLocaleLowerCase('tr-TR').includes(needle)));
-  }), [assets.data, search, status]);
+  // Sayaçlar canlı değildir: açılışta, filtre değişince ve bu sayfadaki kayıtlardan sonra yenilenir.
+  const [counts, setCounts] = useState<Partial<Record<AssetStatus, number>>>({});
+  const refreshCounts = useCallback(async () => {
+    try {
+      const values = await Promise.all(STATUSES.map((s) => countDocs('assets', [where('status', '==', s)])));
+      setCounts(Object.fromEntries(STATUSES.map((s, i) => [s, values[i]])));
+    } catch (error) {
+      console.warn('Demirbaş sayıları alınamadı', error); // Sayaç yardımcı bilgidir; liste çalışmaya devam eder.
+    }
+  }, []);
+  useEffect(() => void refreshCounts(), [refreshCounts, status]);
+
+  // QR etiketi: varlık yüklenen sayfada olmayabilir, bu yüzden kendi belgesinden okunur.
+  const linkedId = params.get('varlik');
+  useEffect(() => {
+    if (!linkedId) return;
+    let live = true;
+    void (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'assets', linkedId));
+        if (!live) return;
+        if (!snap.exists()) throw new Error('Bu etiketin demirbaş kaydı bulunamadı.');
+        setHistory({ id: snap.id, ...(snap.data() as Asset) });
+      } catch (error) {
+        if (live) notifyError(error);
+      }
+    })();
+    return () => { live = false; };
+  }, [linkedId]);
+
+  // Dışa aktarım yüklenen sayfayla sınırlı kalmaz; çevrim dışıyken eksik dosya üretmemek için sunucudan okunur.
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const snap = await getDocsFromServer(query(collection(db, 'assets'), ...constraints));
+      const all = snap.docs.map((d) => d.data() as Asset).filter(matches);
+      downloadText(toCsv([['Kod', 'Ad', 'Kategori', 'Seri no', 'Birim', 'Konum', 'Durum', 'Kondisyon', 'Zimmetli', 'Alım tarihi', 'Değer'], ...all.map((a) => [a.code, a.name, a.category, a.serialNo, a.unitName, a.location, STATUS[a.status].label, CONDITION[a.condition], a.custodianName, a.purchaseDate, a.purchaseValue])]), 'demirbas_envanteri.csv');
+    } catch (error) { notifyError(error); } finally { setExporting(false); }
+  };
 
   return <Stack>
     <PageHeader title="Demirbaş ve zimmet" description="Fiziksel varlıkların kimde, nerede ve hangi durumda olduğunu hareket geçmişiyle izleyin." actions={canManage ? <Button leftSection={<IconPlus size={16} />} onClick={() => setEdit({ item: null, value: empty(), note: 'İlk kayıt' })}>Demirbaş ekle</Button> : undefined} />
-    <SimpleGrid cols={{ base: 2, sm: 5 }}>{(Object.keys(STATUS) as AssetStatus[]).map((key) => <Card key={key} withBorder padding="sm"><Text size="xs" c="dimmed">{STATUS[key].label}</Text><Text fw={700} size="xl">{assets.data.filter((item) => item.status === key).length}</Text></Card>)}</SimpleGrid>
-    <Group align="flex-end"><TextInput label="Ara" placeholder="Kod, ad, seri no, konum veya zimmetli" leftSection={<IconSearch size={16} />} value={search} onChange={(event) => setSearch(event.currentTarget.value)} style={{ flex: '1 1 280px' }} /><Select label="Durum" clearable value={status} onChange={setStatus} data={Object.entries(STATUS).map(([value, meta]) => ({ value, label: meta.label }))} w={220} /><Button variant="default" leftSection={<IconDownload size={16} />} onClick={() => downloadText(toCsv([['Kod', 'Ad', 'Kategori', 'Seri no', 'Birim', 'Konum', 'Durum', 'Kondisyon', 'Zimmetli', 'Alım tarihi', 'Değer'], ...filtered.map((a) => [a.code, a.name, a.category, a.serialNo, a.unitName, a.location, STATUS[a.status].label, CONDITION[a.condition], a.custodianName, a.purchaseDate, a.purchaseValue])]), 'demirbas_envanteri.csv')}>CSV</Button></Group>
-    {assets.loading ? <SectionLoader /> : filtered.length === 0 ? <EmptyState title="Demirbaş kaydı bulunamadı" description={assets.data.length ? 'Arama veya filtreyi değiştirin.' : 'İlk fiziksel varlığı ekleyerek zimmet takibini başlatın.'} /> : <Table.ScrollContainer minWidth={980}><Table striped highlightOnHover><Table.Thead><Table.Tr><Table.Th>Kod / varlık</Table.Th><Table.Th>Kategori</Table.Th><Table.Th>Birim / konum</Table.Th><Table.Th>Durum</Table.Th><Table.Th>Zimmetli</Table.Th><Table.Th>Güncelleme</Table.Th><Table.Th /></Table.Tr></Table.Thead><Table.Tbody>{filtered.map((asset) => <Table.Tr key={asset.id}><Table.Td><Text fw={600}>{asset.code}</Text><Text size="sm">{asset.name}</Text>{asset.serialNo && <Text size="xs" c="dimmed">S/N: {asset.serialNo}</Text>}</Table.Td><Table.Td>{asset.category || '—'}<Text size="xs" c="dimmed">{CONDITION[asset.condition]}</Text></Table.Td><Table.Td>{asset.unitName}<Text size="xs" c="dimmed">{asset.location || 'Konum yok'}</Text></Table.Td><Table.Td><Badge color={STATUS[asset.status].color}>{STATUS[asset.status].label}</Badge></Table.Td><Table.Td>{asset.custodianName || '—'}</Table.Td><Table.Td><Text size="xs">{fmtDateTime(asset.updatedAt)}</Text><Text size="xs" c="dimmed">{asset.updatedByName}</Text></Table.Td><Table.Td><Group gap={2} wrap="nowrap"><Tooltip label="Hareket geçmişi"><ActionIcon variant="subtle" onClick={() => setHistory(asset)}><IconHistory size={17} /></ActionIcon></Tooltip><Tooltip label="QR etiket indir"><ActionIcon variant="subtle" onClick={() => void downloadAssetQr(asset.id, asset).catch(notifyError)}><IconQrcode size={17} /></ActionIcon></Tooltip>{canManage && <Tooltip label="Düzenle / zimmet"><ActionIcon variant="subtle" onClick={() => setEdit({ item: asset, value: { code: asset.code, name: asset.name, category: asset.category, description: asset.description, serialNo: asset.serialNo, unitId: asset.unitId, unitName: asset.unitName, location: asset.location, status: asset.status, condition: asset.condition, custodianUid: asset.custodianUid, custodianName: asset.custodianName, purchaseDate: asset.purchaseDate, purchaseValue: asset.purchaseValue, warrantyEndDate: asset.warrantyEndDate, notes: asset.notes }, note: '' })}><IconEdit size={17} /></ActionIcon></Tooltip>}</Group></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
-    <AssetModal state={edit} onClose={() => setEdit(null)} onSaved={() => setEdit(null)} />
+    <SimpleGrid cols={{ base: 2, sm: 5 }}>{STATUSES.map((key) => <Card key={key} withBorder padding="sm"><Text size="xs" c="dimmed">{STATUS[key].label}</Text><Text fw={700} size="xl">{counts[key] ?? '—'}</Text></Card>)}</SimpleGrid>
+    <Group align="flex-end"><TextInput label="Ara" placeholder="Kod, ad, seri no, konum veya zimmetli" leftSection={<IconSearch size={16} />} value={search} onChange={(event) => setSearch(event.currentTarget.value)} style={{ flex: '1 1 280px' }} /><Select label="Durum" clearable value={status} onChange={setStatus} data={Object.entries(STATUS).map(([value, meta]) => ({ value, label: meta.label }))} w={220} /><Button variant="default" leftSection={<IconDownload size={16} />} loading={exporting} onClick={() => void exportCsv()}>CSV</Button></Group>
+    <ErrorAlert error={assets.error} />
+    {assets.loading ? <SectionLoader /> : assets.error ? null : rows.length === 0 ? <EmptyState title="Demirbaş kaydı bulunamadı" description={status || needle ? 'Arama veya filtreyi değiştirin.' : 'İlk fiziksel varlığı ekleyerek zimmet takibini başlatın.'} /> : <Table.ScrollContainer minWidth={980}><Table striped highlightOnHover><Table.Thead><Table.Tr><Table.Th>Kod / varlık</Table.Th><Table.Th>Kategori</Table.Th><Table.Th>Birim / konum</Table.Th><Table.Th>Durum</Table.Th><Table.Th>Zimmetli</Table.Th><Table.Th>Güncelleme</Table.Th><Table.Th /></Table.Tr></Table.Thead><Table.Tbody>{rows.map((asset) => <Table.Tr key={asset.id}><Table.Td><Text fw={600}>{asset.code}</Text><Text size="sm">{asset.name}</Text>{asset.serialNo && <Text size="xs" c="dimmed">S/N: {asset.serialNo}</Text>}</Table.Td><Table.Td>{asset.category || '—'}<Text size="xs" c="dimmed">{CONDITION[asset.condition]}</Text></Table.Td><Table.Td>{asset.unitName}<Text size="xs" c="dimmed">{asset.location || 'Konum yok'}</Text></Table.Td><Table.Td><Badge color={STATUS[asset.status].color}>{STATUS[asset.status].label}</Badge></Table.Td><Table.Td>{asset.custodianName || '—'}</Table.Td><Table.Td><Text size="xs">{fmtDateTime(asset.updatedAt)}</Text><Text size="xs" c="dimmed">{asset.updatedByName}</Text></Table.Td><Table.Td><Group gap={2} wrap="nowrap"><Tooltip label="Hareket geçmişi"><ActionIcon variant="subtle" onClick={() => setHistory(asset)}><IconHistory size={17} /></ActionIcon></Tooltip><Tooltip label="QR etiket indir"><ActionIcon variant="subtle" onClick={() => void downloadAssetQr(asset.id, asset).catch(notifyError)}><IconQrcode size={17} /></ActionIcon></Tooltip>{canManage && <Tooltip label="Düzenle / zimmet"><ActionIcon variant="subtle" onClick={() => setEdit({ item: asset, value: { code: asset.code, name: asset.name, category: asset.category, description: asset.description, serialNo: asset.serialNo, unitId: asset.unitId, unitName: asset.unitName, location: asset.location, status: asset.status, condition: asset.condition, custodianUid: asset.custodianUid, custodianName: asset.custodianName, purchaseDate: asset.purchaseDate, purchaseValue: asset.purchaseValue, warrantyEndDate: asset.warrantyEndDate, notes: asset.notes }, note: '' })}><IconEdit size={17} /></ActionIcon></Tooltip>}</Group></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer>}
+    {rows.length > 0 && (needle ? <Text size="sm" c="dimmed">{rows.length} demirbaş bulundu</Text> : <LoadMore list={paged}>{rows.length} demirbaş yüklendi</LoadMore>)}
+    <AssetModal state={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void refreshCounts(); }} />
     <HistoryModal asset={history} onClose={() => setHistory(null)} />
   </Stack>;
 }

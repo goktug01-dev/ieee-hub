@@ -9,9 +9,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { auth, db } from '../firebase';
 import { createAssignments } from '../lib/assignments';
 import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../lib/eventLists';
+import { calendarItems, contentByStatusConstraints, contentCalendarConstraints, managedContentUnits, myContentConstraints, openContentConstraints, withAwaiting } from '../lib/contentLists';
 import { countDocs, pageWindow, pagedQuery } from '../lib/hooks';
-import { EVENT_STATUS } from '../lib/opsLabels';
-import type { HubEvent } from '../lib/opsTypes';
+import { CONTENT_STATUS, EVENT_STATUS } from '../lib/opsLabels';
+import type { ContentRequest, HubEvent } from '../lib/opsTypes';
 import dayjs from 'dayjs';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
@@ -219,6 +220,82 @@ run('uçtan uca dilekçe akışı', () => {
       expect(month.length).toBeLessThan(everything.length);
     } finally {
       await commit(seeds.map((e) => ({ delete: name(e.id) })));
+    }
+  });
+
+  it('içerik talepleri: pano, "taleplerim" ve takvim sorguları tüm koleksiyonu süzmekle aynı sonucu verir', async () => {
+    const now = dayjs();
+    const base = `http://127.0.0.1:${FIRESTORE_PORT}/v1/projects/${PROJECT}/databases/(default)/documents`;
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/contentRequests/${id}`;
+    const commit = async (writes: unknown[]) => {
+      const res = await fetch(`${base}:commit`, { method: 'POST', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ writes }) });
+      if (!res.ok) throw new Error(await res.text());
+    };
+    const text = (v: string | null) => (v === null ? { nullValue: null } : { stringValue: v });
+    const day = (n: number | null) => (n === null ? null : now.add(n, 'day').format('YYYY-MM-DD'));
+    const dates: [number | null, number | null][] = [[null, null], [null, 0], [0, null], [0, 200], [200, 0], [-200, 1], [1, -200], [null, -200]];
+    const seeds = Object.keys(CONTENT_STATUS).flatMap((status, i) =>
+      dates.map(([scheduled, desired], j) => ({
+        id: `cr-${status}-${j}`,
+        fields: {
+          status: text(status),
+          requestedBy: text(j % 3 === 0 ? uids.uye : j % 3 === 1 ? uids.cs : 'baska'),
+          requestingUnitId: text(['cs', 'ras', 'branch'][(i + j) % 3]),
+          scheduledDate: text(day(scheduled)),
+          desiredPublishDate: text(day(desired)),
+          createdAt: { timestampValue: now.subtract(i * 10 + j, 'hour').toISOString() },
+        },
+      })),
+    );
+    await commit(seeds.map((s) => ({ update: { name: name(s.id), fields: s.fields } })));
+    try {
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as ContentRequest) }));
+      const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+      for (const who of ['uye', 'cs', 'baskan']) {
+        await as(who);
+        const access = (await getDoc(doc(db, 'access', uids[who]))).data() as Access | undefined;
+        const col = collection(db, 'contentRequests');
+        const everything = await rowsOf(query(col, orderBy('createdAt', 'desc')));
+        const units = managedContentUnits(access ?? null);
+        expect(units, who).toEqual(who === 'baskan' ? null : who === 'cs' ? ['cs'] : []);
+
+        // Sayfalamadan önceki ekranın süzgeci, aynı sırayla.
+        const manages = (r: ContentRequest) => units === null || units.includes(r.requestingUnitId);
+        const legacyMine = everything.filter((r) => r.requestedBy === uids[who] || manages(r));
+        const constraints = myContentConstraints(uids[who], units);
+        const read = async (pages: number) => pageWindow(await rowsOf(pagedQuery('contentRequests', constraints, pages, 5)), pages, 5);
+        const first = await read(1);
+        expect(ids(first.items), who).toEqual(ids(legacyMine.slice(0, 5)));
+        expect(first.hasMore).toBe(true);
+        let pages = 1;
+        let win = first;
+        while (win.hasMore) win = await read(++pages);
+        expect(ids(win.items), who).toEqual(ids(legacyMine));
+        expect(await countDocs('contentRequests', constraints)).toBe(legacyMine.length);
+
+        // Yönetilen birimin onay bekleyen talepleri ilk sayfada olmasa da görünür ve yinelenmez.
+        const awaiting = await rowsOf(query(col, ...contentByStatusConstraints('awaiting_approval')));
+        const shown = ids(withAwaiting(first.items, awaiting, units));
+        expect(new Set(shown).size).toBe(shown.length);
+        expect(shown).toEqual(expect.arrayContaining(ids(legacyMine.filter((r) => r.status === 'awaiting_approval' && manages(r)))));
+        expect(ids(legacyMine)).toEqual(expect.arrayContaining(shown));
+
+        const board = [...(await rowsOf(query(col, ...openContentConstraints()))), ...(await rowsOf(query(col, ...contentByStatusConstraints('published'))))];
+        expect(ids(board).sort()).toEqual(ids(everything.filter((r) => !['rejected', 'cancelled'].includes(r.status))).sort());
+
+        const month = now.startOf('month');
+        const grid = month.subtract((month.day() + 6) % 7, 'day');
+        const fields = ['scheduledDate', 'desiredPublishDate'] as const;
+        const items = calendarItems(await Promise.all(fields.map((f) => rowsOf(query(col, ...contentCalendarConstraints(f, grid))))), grid);
+        const gridDays = Array.from({ length: 42 }, (_, i) => grid.add(i, 'day').format('YYYY-MM-DD'));
+        const legacyCalendar = everything
+          .filter((r) => !['rejected', 'cancelled'].includes(r.status) && gridDays.includes((r.scheduledDate ?? r.desiredPublishDate) as string))
+          .map((r) => `${r.id}@${r.scheduledDate ?? r.desiredPublishDate}`);
+        expect(legacyCalendar.length).toBeGreaterThan(0);
+        expect(items.map((x) => `${x.r.id}@${x.date}`).sort()).toEqual(legacyCalendar.sort());
+      }
+    } finally {
+      await commit(seeds.map((s) => ({ delete: name(s.id) })));
     }
   });
 
