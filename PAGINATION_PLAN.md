@@ -1,6 +1,6 @@
 # Sayfalama ve okuma sınırlama yol haritası
 
-Durum: **Faz 1 ve Faz 2 (`feat/sayfalama` dalı) ile Faz 3 (`feat/donem-okuma` dalı) uygulandı; Faz 4 bekliyor.** Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
+Durum: **Dört fazın tamamı uygulandı.** Faz 1 ve 2 `feat/sayfalama`, Faz 3 ve 4 `feat/donem-okuma` dalında; canlıya alınmadı. Hazırlanma tarihi: 2026-12-16. İncelenen sürüm: `main` (`00dedd7`).
 
 ## Neden
 
@@ -144,6 +144,33 @@ Kullanıcının göz gezdirdiği listeler:
 Not: `RolesPage` ve `ActorPage` değişiklikleri küçük olduğu için Faz 1 ile aynı dalda yapılabilir. `ObligationPanel` ve `ReportsPage` hesap mantığını etkilediği için ayrı bir dalda ele alınmalıdır.
 
 ## Faz 4 – Açılır listeler ve filtreli okumaların ince ayarı
+
+> **Durum (2026-12-17): uygulandı, `feat/donem-okuma` dalında.** Sorgular `lib/workLists.ts` içindedir.
+>
+> Etkinlik seçim kutuları (`components/EventSelect.tsx`; içerik talebi, bütçe, kısıtlama ve görev formu):
+> - Etkin dönemin etkinlikleri ile tarihi belirsiz veya süreci kapanmamış olanlar listelenir. Yalnız dönem süzgeci bunları gizlerdi.
+> - Kayıtta seçili etkinlik eski dönemden olsa da adıyla görünür. Daha eskisi "Önceki dönemlerin etkinliklerini de listele" ile istenince okunur.
+> - Kısıtlama sayfası ve görev formu artık etkinlikleri yalnız pencere açıkken okur.
+>
+> Kişinin görevleri:
+> - Ana sayfa ve Görevlerim yalnız açık görevleri okur. Bitenler "Tamamlananları göster" deyince, sayfalı gelir; düğmede artık sayı yazmaz.
+> - Görev ayrıntısı kendi belgesinden okunur; görev tamamlanınca pencere kapanmaz.
+>
+> Birim bazlı okumalar:
+> - Birim özeti, birim panosu, projeler, çalışma alanı ve görev formundaki proje listesi daraltıldı.
+> - Panoda tamamlananlar en yeni 25 kayıtla gelir. Arama, sorumlu veya öncelik filtresi kullanılınca tamamı okunur.
+> - Projeler "Süren / Kapanan" olarak ayrıldı. Proje ilerlemesi ve birim özetindeki proje/iletişim sayıları `getCountFromServer` ile alınır; canlı değildir.
+> - Bilinen sınır: panodaki sorumlu listesi yüklenen görevlerden oluşur. Yalnız eski tamamlanmış görevi olan kişi, arama yapılana kadar listede çıkmaz.
+>
+> 4 indeks eklendi: `tasks` (sorumlu, destek veren ve birim; `status` + `updatedAt`) ve `projects` (birim + `status` + `updatedAt`). Kurallar değişmedi.
+
+### Planın dışında kalan tam okumalar
+
+Faz 4 sonrasında yapılan taramada, yapılandırma koleksiyonları dışında şunlar koleksiyonun tamamını okumayı sürdürüyor. Planda yoktular, dokunulmadı:
+
+- `pages/finance/BudgetsPage.tsx` (`budgets`) ve `pages/finance/SponsorsPage.tsx` (`sponsors`): yetkili görünümünde liste.
+- `components/SiteWorkflows.tsx` (`siteAnnouncements`).
+- `pages/boards/BoardsPage.tsx` (`boardDecisions`): yalnız "Elle karar ekle" penceresi açıkken.
 
 - **Etkinlik seçim kutuları:** yalnız aktif dönemin etkinliklerini gösterir.
   - `pages/content/ContentPage.tsx:179`

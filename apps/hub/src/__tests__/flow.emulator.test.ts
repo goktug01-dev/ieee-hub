@@ -672,6 +672,68 @@ run('uçtan uca dilekçe akışı', () => {
     expect(mine.size).toBe(4);
   });
 
+  it('görev, proje ve etkinlik seçimleri: durumla daraltılan okuma üye yetkisiyle çalışır ve kayıt kaçırmaz', async () => {
+    const w = await import('../lib/workLists');
+    const { countDocs, pagedQuery } = await import('../lib/hooks');
+    const DAY = 864e5;
+    const now = Date.now();
+    const stamp = (days: number) => ({ timestampValue: new Date(now + days * DAY).toISOString() });
+    const put = (path: string, fields: object) => ({ update: { name: `projects/${PROJECT}/databases/(default)/documents/${path}`, fields } });
+    const task = (id: string, status: string, owner: string, helpers: string[], days: number, projectId: string | null = null) =>
+      put(`tasks/wl-${id}`, { code: text(id), title: text(id), unitId: text('cs'), status: text(status), assigneeUid: text(owner), supporterUids: { arrayValue: { values: helpers.map(text) } }, projectId: text(projectId), updatedAt: stamp(days) });
+    const event = (id: string, status: string, startsAt: string | null, unitId = 'cs') => put(`events/wl-${id}`, { code: text(id), name: text(id), unitId: text(unitId), status: text(status), startsAt: text(startsAt), createdAt: stamp(-1) });
+    const fixtures = [
+      ...(['todo', 'in_progress', 'blocked', 'done', 'cancelled'] as const).map((s, i) => task(`benim-${s}`, s, uids.uye, [], -i, 'wl-p1')),
+      task('destek-acik', 'todo', uids.cs, [uids.uye], -900),
+      task('destek-biten', 'done', uids.cs, [uids.uye], -1),
+      task('ikisi', 'done', uids.uye, [uids.uye], -2),
+      task('baskasi', 'todo', uids.cs, [], -3),
+      ...['planning', 'active', 'completed', 'cancelled'].map((s, i) => put(`projects/wl-p${i}`, { name: text(s), unitId: text('cs'), ownerUid: text('x'), status: text(s), updatedAt: stamp(-i) })),
+      event('eski-biten', 'archived', '2019-05-01 10:00:00'),
+      event('eski-acik', 'closing', '2019-05-01 10:00:00'),
+      event('tarihsiz', 'proposed', null),
+      event('donemde', 'reported', new Date(now - 5 * DAY).toISOString()),
+      event('baska-birim', 'planning', new Date(now).toISOString(), 'ras'),
+    ];
+    await commit(fixtures);
+
+    await as('uye');
+    type Row = { id: string; status: string; projectId?: string | null };
+    const read = async (path: string, constraints: Parameters<typeof query>[1][]) => (await getDocs(query(collection(db, path), ...constraints))).docs.map((d) => ({ id: d.id, ...d.data() }) as Row);
+    const ids = (rows: Row[]) => rows.map((r) => r.id).filter((id) => id.startsWith('wl-')).sort();
+    const pick = (rows: Row[], statuses: string[]) => ids(rows.filter((r) => statuses.includes(r.status)));
+
+    // Kişinin görevleri: açık + biten, eski tam okumanın aynısıdır.
+    const every = { assignee: await read('tasks', [where('assigneeUid', '==', uids.uye)]), supporter: await read('tasks', [where('supporterUids', 'array-contains', uids.uye)]) };
+    for (const link of ['assignee', 'supporter'] as const) {
+      expect(ids(await read('tasks', w.openTasksOf(link, uids.uye)))).toEqual(pick(every[link], w.OPEN_TASK_STATUSES));
+      expect(ids(await read('tasks', w.closedTasksOf(link, uids.uye)))).toEqual(pick(every[link], w.CLOSED_TASK_STATUSES));
+    }
+    expect(every.assignee.length).toBeGreaterThan(5);
+    const closedPage = await getDocs(pagedQuery('tasks', w.closedTasksOf('assignee', uids.uye), 1, 2));
+    expect(closedPage.docs.map((d) => d.id)).toEqual(['wl-ikisi', 'wl-benim-done', 'wl-benim-cancelled']);
+
+    // Birim panosu, projeler ve proje ilerlemesi: birim üyesi olmayana kapalı, izinsiz birim gönüllüsüne açıktır.
+    await expect(read('tasks', w.unitOpenTasks('cs'))).rejects.toThrow();
+    await as('vol');
+    const board = await read('tasks', [where('unitId', '==', 'cs')]);
+    expect(ids(await read('tasks', w.unitOpenTasks('cs')))).toEqual(pick(board, w.OPEN_TASK_STATUSES));
+    expect(ids(await read('tasks', w.unitDoneTasks('cs')))).toEqual(pick(board, ['done']));
+    expect(ids(await read('projects', w.unitOpenProjects('cs')))).toEqual(['wl-p0', 'wl-p1']);
+    expect(ids(await read('projects', w.unitClosedProjects('cs')))).toEqual(['wl-p2', 'wl-p3']);
+    expect(await countDocs('tasks', w.projectTasks('cs', 'wl-p1', ['done']))).toBe(1);
+    expect(await countDocs('tasks', w.projectTasks('cs', 'wl-p1', w.OPEN_TASK_STATUSES))).toBe(3);
+    expect(await countDocs('projects', w.unitOpenProjects('cs'))).toBe(2);
+    expect(await countDocs('contentRequests', w.unitOpenContent('cs'))).toBeGreaterThanOrEqual(0);
+
+    // Etkinlik seçimi: dönem içindekiler ve süreci kapanmamış olanlar; kapanmış eski etkinlik yalnız istenince gelir.
+    const period = { from: now - 100 * DAY, to: now + 100 * DAY };
+    const choices = async (unitId: string | null) => [...new Set([...ids(await read('events', w.eventChoicesInTerm(unitId, period))), ...ids(await read('events', w.eventChoicesOpen(unitId)))])].sort();
+    expect(await choices('cs')).toEqual(['wl-donemde', 'wl-eski-acik', 'wl-tarihsiz']);
+    expect(await choices(null)).toEqual(['wl-baska-birim', 'wl-donemde', 'wl-eski-acik', 'wl-tarihsiz']);
+    await commit(fixtures.map((f) => ({ delete: f.update.name }))); // sonraki testler tüm koleksiyonu okur
+  });
+
   it('oda rezervasyonu: komite başkanı alır, çakışan istek reddedilir, iptal edilen saat yeniden alınır', async () => {
     const date = addDays(roomNow().date, 1);
     const request = (startSlot: number, endSlot: number, unitId: string, unitName: string, room: Room & { id: string }) => ({

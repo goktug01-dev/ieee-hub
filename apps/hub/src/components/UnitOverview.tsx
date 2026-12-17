@@ -1,15 +1,15 @@
 import { Badge, Button, Card, Group, SimpleGrid, Stack, Text, ThemeIcon } from '@mantine/core';
 import { IconCalendarStar, IconFilePlus, IconListCheck, IconPlus, IconSpeakerphone, IconUsers } from '@tabler/icons-react';
-import { where } from 'firebase/firestore';
 import { Link } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { hasUnitPermission } from '../lib/access';
-import { useCollection } from '../lib/hooks';
+import { useCollection, useCounts } from '../lib/hooks';
 import type { Assignment } from '../lib/types';
-import type { ContentRequest, HubEvent, Project, Task } from '../lib/opsTypes';
+import type { HubEvent, Task } from '../lib/opsTypes';
 import { useOrg } from '../lib/org';
+import { unitActiveTeam, unitOpenContent, unitOpenEvents, unitOpenProjects, unitOpenTasks } from '../lib/workLists';
 
-function Metric({ label, value, icon, color }: { label: string; value: number; icon: React.ReactNode; color: string }) {
+function Metric({ label, value, icon, color }: { label: string; value: number | string; icon: React.ReactNode; color: string }) {
   return (
     <Card padding="md">
       <Group justify="space-between" wrap="nowrap">
@@ -23,30 +23,32 @@ function Metric({ label, value, icon, color }: { label: string; value: number; i
   );
 }
 
-export function UnitOverview({ unitId, compact = false }: { unitId: string; compact?: boolean }) {
+export function UnitOverview({ unitId }: { unitId: string }) {
   const { access } = useAuth();
   const { unitName } = useOrg();
-  const tasks = useCollection<Task>('tasks', [where('unitId', '==', unitId)], `unit-overview-t-${unitId}`);
-  const projects = useCollection<Project>('projects', [where('unitId', '==', unitId)], `unit-overview-p-${unitId}`);
-  const events = useCollection<HubEvent>('events', [where('unitId', '==', unitId)], `unit-overview-e-${unitId}`);
-  const content = useCollection<ContentRequest>('contentRequests', [where('requestingUnitId', '==', unitId)], `unit-overview-c-${unitId}`);
-  const assignments = useCollection<Assignment>('assignments', [where('unitId', '==', unitId)], `unit-overview-a-${unitId}`);
+  const tasks = useCollection<Task>('tasks', unitOpenTasks(unitId), `unit-overview-t-${unitId}`);
+  const events = useCollection<HubEvent>('events', unitOpenEvents(unitId), `unit-overview-e-${unitId}`);
+  // Ekip listesi aynı sayfada gösterildiği için bu dinleyici ek okuma yapmaz.
+  const team = useCollection<Assignment>('assignments', unitActiveTeam(unitId), `unit-overview-a-${unitId}`);
+  const counts = useCounts(
+    { projects: { path: 'projects', constraints: unitOpenProjects(unitId) }, content: { path: 'contentRequests', constraints: unitOpenContent(unitId) } },
+    `unit-overview-n-${unitId}`,
+  );
   const canManage = hasUnitPermission(access, unitId, 'unit.manage', 'work.manageAll');
   const canPropose = hasUnitPermission(access, unitId, 'unit.events.propose', 'events.manageAll') || canManage;
-  const openTasks = tasks.data.filter((task) => !['done', 'cancelled'].includes(task.status));
-  const activeProjects = projects.data.filter((project) => ['planning', 'active'].includes(project.status));
-  const upcomingEvents = events.data.filter((event) => !['rejected', 'cancelled', 'reported', 'archived'].includes(event.status));
-  const openRequests = content.data.filter((request) => !['published', 'rejected', 'cancelled'].includes(request.status));
-  const activeTeam = assignments.data.filter((assignment) => assignment.status === 'active');
+  const openTasks = tasks.data;
+  const upcomingEvents = events.data;
+  const size = (list: { data: unknown[]; loading: boolean; error: Error | null }) => (list.error ? '—' : list.loading ? '…' : list.data.length);
+  const counted = (n: number | undefined) => n ?? (counts.error ? '—' : '…');
 
   return (
     <Stack gap="lg">
       <SimpleGrid cols={{ base: 2, md: 5 }}>
-        <Metric label="Açık görev" value={openTasks.length} icon={<IconListCheck size={19} />} color="teal" />
-        <Metric label="Aktif proje" value={activeProjects.length} icon={<IconListCheck size={19} />} color="blue" />
-        <Metric label="Etkinlik" value={upcomingEvents.length} icon={<IconCalendarStar size={19} />} color="grape" />
-        <Metric label="İletişim talebi" value={openRequests.length} icon={<IconSpeakerphone size={19} />} color="orange" />
-        <Metric label="Aktif ekip" value={activeTeam.length} icon={<IconUsers size={19} />} color="cyan" />
+        <Metric label="Açık görev" value={size(tasks)} icon={<IconListCheck size={19} />} color="teal" />
+        <Metric label="Aktif proje" value={counted(counts.data?.projects)} icon={<IconListCheck size={19} />} color="blue" />
+        <Metric label="Etkinlik" value={size(events)} icon={<IconCalendarStar size={19} />} color="grape" />
+        <Metric label="İletişim talebi" value={counted(counts.data?.content)} icon={<IconSpeakerphone size={19} />} color="orange" />
+        <Metric label="Aktif ekip" value={size(team)} icon={<IconUsers size={19} />} color="cyan" />
       </SimpleGrid>
 
       <Card>
@@ -64,32 +66,30 @@ export function UnitOverview({ unitId, compact = false }: { unitId: string; comp
         </Group>
       </Card>
 
-      {!compact && (
-        <SimpleGrid cols={{ base: 1, md: 2 }}>
-          <Card>
-            <Group justify="space-between" mb="sm"><Text fw={600}>Öncelikli görevler</Text><Button component={Link} to={`/gorevler?sekme=pano&birim=${unitId}`} variant="subtle" size="xs">Tümü</Button></Group>
-            <Stack gap="xs">
-              {openTasks.length ? openTasks.slice(0, 6).map((task) => (
-                <Group key={task.id} justify="space-between" wrap="nowrap">
-                  <Text size="sm" lineClamp={1}>{task.title}</Text>
-                  <Badge variant="light" color={task.status === 'blocked' ? 'red' : 'blue'}>{task.assigneeName}</Badge>
-                </Group>
-              )) : <Text size="sm" c="dimmed">Açık görev yok.</Text>}
-            </Stack>
-          </Card>
-          <Card>
-            <Group justify="space-between" mb="sm"><Text fw={600}>Süreçteki etkinlikler</Text><Button component={Link} to={`/etkinlikler?birim=${unitId}`} variant="subtle" size="xs">Tümü</Button></Group>
-            <Stack gap="xs">
-              {upcomingEvents.length ? upcomingEvents.slice(0, 6).map((event) => (
-                <Group key={event.id} justify="space-between" wrap="nowrap">
-                  <Text component={Link} to={`/etkinlikler/${event.id}`} size="sm" lineClamp={1}>{event.name}</Text>
-                  <Badge variant="light">{event.status}</Badge>
-                </Group>
-              )) : <Text size="sm" c="dimmed">Süreçte etkinlik yok.</Text>}
-            </Stack>
-          </Card>
-        </SimpleGrid>
-      )}
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Card>
+          <Group justify="space-between" mb="sm"><Text fw={600}>Öncelikli görevler</Text><Button component={Link} to={`/gorevler?sekme=pano&birim=${unitId}`} variant="subtle" size="xs">Tümü</Button></Group>
+          <Stack gap="xs">
+            {openTasks.length ? openTasks.slice(0, 6).map((task) => (
+              <Group key={task.id} justify="space-between" wrap="nowrap">
+                <Text size="sm" lineClamp={1}>{task.title}</Text>
+                <Badge variant="light" color={task.status === 'blocked' ? 'red' : 'blue'}>{task.assigneeName}</Badge>
+              </Group>
+            )) : <Text size="sm" c="dimmed">Açık görev yok.</Text>}
+          </Stack>
+        </Card>
+        <Card>
+          <Group justify="space-between" mb="sm"><Text fw={600}>Süreçteki etkinlikler</Text><Button component={Link} to={`/etkinlikler?birim=${unitId}`} variant="subtle" size="xs">Tümü</Button></Group>
+          <Stack gap="xs">
+            {upcomingEvents.length ? upcomingEvents.slice(0, 6).map((event) => (
+              <Group key={event.id} justify="space-between" wrap="nowrap">
+                <Text component={Link} to={`/etkinlikler/${event.id}`} size="sm" lineClamp={1}>{event.name}</Text>
+                <Badge variant="light">{event.status}</Badge>
+              </Group>
+            )) : <Text size="sm" c="dimmed">Süreçte etkinlik yok.</Text>}
+          </Stack>
+        </Card>
+      </SimpleGrid>
     </Stack>
   );
 }

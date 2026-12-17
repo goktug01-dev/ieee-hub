@@ -9,6 +9,7 @@ import { fmtRelative } from '../lib/format';
 import { useCollection } from '../lib/hooks';
 import { useInbox } from '../lib/inbox';
 import type { Assignment, Member, Petition } from '../lib/types';
+import { openTasksOf } from '../lib/workLists';
 import type { HubEvent, Task } from '../lib/opsTypes';
 import { dueInfo } from '../components/MetaBadge';
 import dayjs from 'dayjs';
@@ -61,10 +62,9 @@ export function DashboardPage() {
     [where('uid', '==', user!.uid), where('status', '==', 'active')],
     user!.uid,
   );
-  const myTasks = useCollection<Task>('tasks', [where('assigneeUid', '==', user!.uid)], `dash-t-${user!.uid}`);
+  const myTasks = useCollection<Task>('tasks', openTasksOf('assignee', user!.uid), `mine-open-${user!.uid}`);
   const events = useCollection<HubEvent>('events', [orderBy('createdAt', 'desc'), limit(60)], 'dash-ev');
-  const openTasks = myTasks.data
-    .filter((t) => !['done', 'cancelled'].includes(t.status))
+  const openTasks = [...myTasks.data]
     .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
   const overdueCount = openTasks.filter((t) => dueInfo(t.dueDate, false)?.color === 'red').length;
   const upcoming = events.data

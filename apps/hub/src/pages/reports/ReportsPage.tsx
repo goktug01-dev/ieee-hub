@@ -14,7 +14,7 @@ import { vtoolsData, vtoolsMissingFields, vtoolsPreparationRows } from '../../li
 import { useCollection, useCounts, usePagedCollection, withPinned } from '../../lib/hooks';
 import { downloadText, toCsv } from '../../lib/ops';
 import { ACTIVE_SPONSOR_STAGES, EVENT_STATUS } from '../../lib/opsLabels';
-import type { Budget, ContentRequest, EventStatus, HubEvent, ReportSnapshot, Sponsor, Task, TaskStatus, VolunteerApplication } from '../../lib/opsTypes';
+import type { Budget, ContentRequest, EventStatus, HubEvent, ReportSnapshot, Sponsor, Task, VolunteerApplication } from '../../lib/opsTypes';
 import { useOrg } from '../../lib/org';
 import { dayText, eventStart, inPeriod, monthInPeriod, periodKey, pickTerm, stampIn, startsIn, termPeriod, type Period } from '../../lib/periods';
 import { draftReportConstraints, reportRows } from '../../lib/recordLists';
@@ -22,6 +22,7 @@ import type { Member, Petition, PetitionTemplate, TemplateVersion, Term, WithId 
 import { BRANCH } from '../../lib/types';
 import { useActiveAssignments } from '../../lib/useBoards';
 import { stepUnitId } from '../../lib/workflow';
+import { OPEN_TASK_STATUSES } from '../../lib/workLists';
 import { printArea } from '../../lib/print';
 
 const DAY = 864e5;
@@ -57,7 +58,6 @@ const useNow = () => useState(() => Date.now())[0];
 
 const merge = (...states: { loading: boolean; error: Error | null }[]) => ({ loading: states.some((s) => s.loading), error: states.find((s) => s.error)?.error ?? null });
 
-const OPEN_TASK_STATUSES: TaskStatus[] = ['todo', 'in_progress', 'blocked'];
 const HELD_EVENT_STATUSES: EventStatus[] = ['held', 'closing', 'reported', 'archived'];
 const openTaskConstraints = () => [where('status', 'in', OPEN_TASK_STATUSES)];
 /** Yedi günden uzun süredir işlem görmeyen dilekçeler. */

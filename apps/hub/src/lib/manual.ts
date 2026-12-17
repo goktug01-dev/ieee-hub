@@ -168,7 +168,7 @@ export const MANUAL: ManualSection[] = [
       'Çalışmaya başlayınca durumu “Devam ediyor”, bitirince “Tamamlandı” yapın.',
       'Takıldığınızda durumu “Engellendi” yapın ve yoruma nedenini yazın; birim yöneticiniz görür.',
     ],
-    tips: ['“Tamamlananları gizle” ile listeyi sadeleştirebilirsiniz.'],
+    tips: ['Liste açık görevlerle açılır. Biten ve iptal edilenler için “Tamamlananları göster” deyin; en yeni 25 kayıt gelir, devamı için “Daha fazla yükle” düğmesini kullanın.'],
   },
   {
     id: 'dilekce-yaz',
@@ -351,8 +351,8 @@ export const MANUAL: ManualSection[] = [
     steps: [
       'Görevler ve projeler sayfasında “Yeni görev” deyin.',
       'Başlık, birim, sorumlu (tek kişi) ve “Görev ne zaman bitmiş sayılır?” sorusunu yanıtlayan tamamlanma ölçütünü girin; gerekirse destek verenleri, son tarihi, önceliği, projeyi ve Drive bağlantısını ekleyin.',
-      'Panoda kartları sürükleyerek durum değiştirin; “Liste” görünümüne de geçebilirsiniz.',
-      'Birden çok görevi kapsayan işler için “Projeler” sekmesinde “Yeni proje” açın; amaç, tarih ve Drive klasörünü girin, bitince kapanış değerlendirmesini yazın.',
+      'Panoda kartları sürükleyerek durum değiştirin; “Liste” görünümüne de geçebilirsiniz. Açık görevlerin tamamı, tamamlananların en yeni 25’i görünür; eskiler için “Daha fazla yükle” deyin. Arama ve filtreler tüm tamamlananlarda çalışır.',
+      'Birden çok görevi kapsayan işler için “Projeler” sekmesinde “Yeni proje” açın; amaç, tarih ve Drive klasörünü girin, bitince kapanış değerlendirmesini yazın. Biten ve iptal edilen projeler “Kapanan” görünümündedir.',
     ],
     tips: ['Geciken görevler Raporlar › Haftalık operasyon’da sorumlusuyla birlikte listelenir.'],
   },
@@ -452,6 +452,7 @@ export const MANUAL: ManualSection[] = [
     summary: 'Etkinlik ve birim bütçelerinin planlanan ve gerçekleşen tutarları özetlenir; ana finansal kayıt Sheets ve Drive’da kalır.',
     steps: [
       'Birim filtresinden biriminizi seçin.',
+      'Etkinlik seçiminde etkin dönemin ve süreci kapanmamış etkinlikler listelenir. Daha eskisi için “Önceki dönemlerin etkinliklerini de listele” deyin; içerik talebi, görev ve kısıtlama formlarında da aynıdır.',
       'Yeni bütçe kaydında başlık, kapsam, etkinlik, Sheets bağlantısı ve finansal belgeler klasörünü girin.',
       'Kalemleri planlanan ve gerçekleşen tutarlarla güncel tutun.',
     ],

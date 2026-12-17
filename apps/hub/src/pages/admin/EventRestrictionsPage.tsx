@@ -1,19 +1,18 @@
-import { Anchor, Badge, Button, Card, Group, Modal, SegmentedControl, Select, SimpleGrid, Stack, Table, Text, TextInput, Textarea } from '@mantine/core';
+import { Anchor, Badge, Button, Card, Group, Modal, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, Textarea } from '@mantine/core';
 import { IconBan, IconPlus, IconSearch } from '@tabler/icons-react';
-import { orderBy } from 'firebase/firestore';
 import { useState } from 'react';
+import { EventSelect } from '../../components/EventSelect';
 import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { addEventRestriction, liftEventRestriction } from '../../lib/eventRestrictions';
 import { fmtDateTime } from '../../lib/format';
 import { useCollection, usePagedCollection } from '../../lib/hooks';
-import type { EventRestriction, EventRestrictionLevel, HubEvent } from '../../lib/opsTypes';
+import type { EventRestriction, EventRestrictionLevel } from '../../lib/opsTypes';
 import { restrictionIsActive, restrictionMatches, restrictionQueries, restrictionRows, type RestrictionView } from '../../lib/recordLists';
 import type { WithId } from '../../lib/types';
 
-const blank = () => ({ personName: '', email: '', level: 'blocked' as EventRestrictionLevel, reason: '', sourceEventId: null as string | null, evidenceLink: '', endsOn: null as string | null, reviewOn: null as string | null });
+const blank = () => ({ personName: '', email: '', level: 'blocked' as EventRestrictionLevel, reason: '', sourceEventId: null as string | null, sourceEventName: '', evidenceLink: '', endsOn: null as string | null, reviewOn: null as string | null });
 
 export function EventRestrictionsPage() {
-  const events = useCollection<HubEvent>('events', [orderBy('createdAt', 'desc')], 'restriction-events');
   const [filter, setFilter] = useState<RestrictionView>('active');
   const [query, setQuery] = useState('');
   const [opened, setOpened] = useState(false);
@@ -34,13 +33,10 @@ export function EventRestrictionsPage() {
   const error = restrictions.error ?? dated.error;
   const rows = restrictionRows(restrictions.data, dated.data, filter, today).filter((item) => restrictionMatches(item, needle));
 
-  const eventOptions = events.data.map((event) => ({ value: event.id, label: `${event.code} · ${event.name}` }));
-
   const save = async () => {
     setBusy(true);
     try {
-      const source = events.data.find((event) => event.id === form.sourceEventId);
-      await addEventRestriction({ ...form, sourceEventName: source?.name ?? '' });
+      await addEventRestriction(form);
       setForm(blank()); setOpened(false); notifySuccess('Etkinlik kısıtlaması dönemler arası kayıt altına alındı.');
     } catch (error) { notifyError(error); } finally { setBusy(false); }
   };
@@ -73,7 +69,7 @@ export function EventRestrictionsPage() {
       <SimpleGrid cols={{ base: 1, sm: 2 }}><TextInput label="Kişi adı" required value={form.personName} onChange={(event) => setForm({ ...form, personName: event.currentTarget.value })} /><TextInput label="E-posta" description="Katılımcı aktarımında eşleştirme anahtarıdır" required value={form.email} onChange={(event) => setForm({ ...form, email: event.currentTarget.value })} /></SimpleGrid>
       <SegmentedControl fullWidth value={form.level} onChange={(value) => setForm({ ...form, level: value as EventRestrictionLevel })} data={[{ value: 'blocked', label: 'Katılım engeli' }, { value: 'watch', label: 'Yönetici dikkat kaydı' }]} />
       <Textarea label="Somut olay ve gerekçe" description="Hakaret içermeyen, doğrulanabilir ve işle ilgili açıklama yazın." required autosize minRows={4} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.currentTarget.value })} />
-      <Select label="Kaynak etkinlik" clearable searchable data={eventOptions} value={form.sourceEventId} onChange={(value) => setForm({ ...form, sourceEventId: value })} />
+      {opened && <EventSelect label="Kaynak etkinlik" value={form.sourceEventId} onChange={(sourceEventId, event) => setForm({ ...form, sourceEventId, sourceEventName: event?.name ?? '' })} />}
       <TextInput label="Kanıt / olay kaydı bağlantısı" placeholder="Drive bağlantısı (isteğe bağlı)" value={form.evidenceLink} onChange={(event) => setForm({ ...form, evidenceLink: event.currentTarget.value })} />
       <SimpleGrid cols={{ base: 1, sm: 2 }}><TextInput type="date" label="Bitiş tarihi" description="Boşsa dönemler arası süresiz" value={form.endsOn ?? ''} onChange={(event) => setForm({ ...form, endsOn: event.currentTarget.value || null })} /><TextInput type="date" label="Yeniden inceleme tarihi" value={form.reviewOn ?? ''} onChange={(event) => setForm({ ...form, reviewOn: event.currentTarget.value || null })} /></SimpleGrid>
       <Group justify="flex-end"><Button variant="default" onClick={() => setOpened(false)}>Vazgeç</Button><Button color={form.level === 'blocked' ? 'red' : 'yellow'} leftSection={<IconBan size={16} />} onClick={save} loading={busy} disabled={!form.personName.trim() || !form.email.trim() || form.reason.trim().length < 10}>Kaydı oluştur</Button></Group>

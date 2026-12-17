@@ -23,10 +23,11 @@ import {
 import { DateInput } from '@mantine/dates';
 import { IconChevronLeft, IconChevronRight, IconPlus } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { addDoc, collection, doc, orderBy, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
+import { EventSelect } from '../../components/EventSelect';
 import { MetaBadge } from '../../components/MetaBadge';
 import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError, notifySuccess } from '../../components/ui';
 import { db } from '../../firebase';
@@ -231,7 +232,7 @@ function NewRequest({
 }) {
   const { user } = useAuth();
   const { unitName } = useOrg();
-  const events = useCollection<HubEvent>(opened ? 'events' : null, [orderBy('createdAt', 'desc')], 'ev-content');
+  const preset = useDoc<HubEvent>(opened && presetEventId ? `events/${presetEventId}` : null).data;
   const [f, setF] = useState({
     requestingUnitId: presetUnitId && unitChoices.some((choice) => choice.value === presetUnitId) ? presetUnitId : '',
     type: 'announcement',
@@ -240,27 +241,25 @@ function NewRequest({
     brief: '',
     assets: '',
     eventId: null as string | null,
+    eventName: null as string | null,
   });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (opened && presetEventId && events.data.length) {
-      const ev = events.data.find((e) => e.id === presetEventId);
-      if (ev) setF((x) => ({ ...x, eventId: ev.id, requestingUnitId: ev.unitId, type: 'event_promo' }));
-    }
-  }, [opened, presetEventId, events.data]);
+    if (preset) setF((x) => ({ ...x, eventId: preset.id, eventName: preset.name, requestingUnitId: preset.unitId, type: 'event_promo' }));
+    // Etkinlik form açıkken güncellenirse kullanıcının değiştirdiği alanlar ezilmez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset?.id]);
 
   const save = async () => {
     if (!f.requestingUnitId || !f.brief.trim()) return notifyError(new Error('Birim ve talep açıklaması zorunludur.'), 'Eksik bilgi');
     setBusy(true);
-    const ev = events.data.find((e) => e.id === f.eventId);
     try {
       await addDoc(collection(db, 'contentRequests'), {
         ...f,
         requestingUnitName: unitName(f.requestingUnitId),
         requestedBy: user!.uid,
         requestedByName: user!.displayName ?? '',
-        eventName: ev?.name ?? null,
         draftText: '',
         assigneeUid: null,
         assigneeName: null,
@@ -289,15 +288,14 @@ function NewRequest({
           <Select label="Talep eden birim" data={unitChoices} value={f.requestingUnitId || null} onChange={(v) => setF({ ...f, requestingUnitId: v ?? '' })} required />
           <Select label="Tür" data={Object.entries(CONTENT_TYPES).map(([value, label]) => ({ value, label }))} value={f.type} onChange={(v) => setF({ ...f, type: v ?? 'other' })} />
         </SimpleGrid>
-        <Select
-          label="İlgili etkinlik"
-          data={events.data.filter((e) => !f.requestingUnitId || e.unitId === f.requestingUnitId).map((e) => ({ value: e.id, label: `${e.code} · ${e.name}` }))}
-          value={f.eventId}
-          onChange={(v) => setF({ ...f, eventId: v })}
-          clearable
-          allowDeselect
-          searchable
-        />
+        {opened && (
+          <EventSelect
+            label="İlgili etkinlik"
+            unitId={f.requestingUnitId || null}
+            value={f.eventId}
+            onChange={(eventId, event) => setF({ ...f, eventId, eventName: event?.name ?? null })}
+          />
+        )}
         <MultiSelect label="Kanallar" data={CHANNELS} value={f.channels} onChange={(v) => setF({ ...f, channels: v })} />
         <DateInput label="İstenen yayın tarihi" valueFormat="DD.MM.YYYY" value={f.desiredPublishDate} onChange={(v) => setF({ ...f, desiredPublishDate: v })} clearable />
         <Textarea label="Talep açıklaması (brief)" description="Hedef kitle, ana mesaj, olmazsa olmaz bilgiler" autosize minRows={4} value={f.brief} onChange={(e) => setF({ ...f, brief: e.currentTarget.value })} required />
