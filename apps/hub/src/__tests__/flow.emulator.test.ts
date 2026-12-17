@@ -10,9 +10,10 @@ import { auth, db } from '../firebase';
 import { createAssignments } from '../lib/assignments';
 import { calendarConstraints, datedEventConstraints, doneAheadConstraints, mergeEventLists, type EventListView } from '../lib/eventLists';
 import { calendarItems, contentByStatusConstraints, contentCalendarConstraints, managedContentUnits, myContentConstraints, openContentConstraints, withAwaiting } from '../lib/contentLists';
+import { electionRows, ledgerConstraints, ledgerMatches, openElectionConstraints } from '../lib/recordLists';
 import { countDocs, pageWindow, pagedQuery } from '../lib/hooks';
 import { CONTENT_STATUS, EVENT_STATUS } from '../lib/opsLabels';
-import type { ContentRequest, HubEvent } from '../lib/opsTypes';
+import type { ContentRequest, HubEvent, SecretaryLedgerEntry } from '../lib/opsTypes';
 import dayjs from 'dayjs';
 import { applyAsVolunteer, decideVolunteer } from '../lib/ops';
 import type { VolunteerApplication } from '../lib/opsTypes';
@@ -26,7 +27,7 @@ import {
 } from '../lib/petitions';
 import { RoomConflictError, addDays, cancelBooking, createBooking, groupBookings, roomNow, slotId, type Room, type RoomSlot } from '../lib/rooms';
 import { claimFounder, markSetupDone, seedOrganization } from '../lib/setup';
-import type { Access, Assignment, Petition, PetitionTemplate, PetitionVerification } from '../lib/types';
+import type { Access, Assignment, Election, Petition, PetitionTemplate, PetitionVerification } from '../lib/types';
 
 const PROJECT = 'demo-ieee-hub';
 const PW = 'secret123';
@@ -63,6 +64,15 @@ async function applyForMembership(key: string, name: string) {
     createdAt: serverTimestamp(),
   });
 }
+
+/** Kurallar rastgele durumda kayıt açtırmaz; liste testlerinin verisi emülatörün yönetici erişimiyle yazılır. */
+async function commit(writes: unknown[]) {
+  const url = `http://127.0.0.1:${FIRESTORE_PORT}/v1/projects/${PROJECT}/databases/(default)/documents:commit`;
+  const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ writes }) });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+const text = (v: string | null) => (v === null ? { nullValue: null } : { stringValue: v });
 
 async function template(id: string) {
   const s = await getDoc(doc(db, 'petitionTemplates', id));
@@ -160,14 +170,7 @@ run('uçtan uca dilekçe akışı', () => {
   it('etkinlik görünümleri: sayfalı sorguların birleşimi tüm koleksiyonu süzmekle aynı sonucu verir', async () => {
     await as('uye');
     const now = Date.now();
-    const base = `http://127.0.0.1:${FIRESTORE_PORT}/v1/projects/${PROJECT}/databases/(default)/documents`;
     const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/events/${id}`;
-    // Kurallar rastgele durumda etkinlik açtırmaz; test verisi emülatörün yönetici erişimiyle yazılır.
-    const commit = async (writes: unknown[]) => {
-      const res = await fetch(`${base}:commit`, { method: 'POST', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ writes }) });
-      if (!res.ok) throw new Error(await res.text());
-    };
-    const text = (v: string | null) => (v === null ? { nullValue: null } : { stringValue: v });
     const seeds = Object.keys(EVENT_STATUS).flatMap((status, i) =>
       [-400, -30, -2, -1.2, -0.8, -0.1, 0.1, 1, 30, null].map((days, j) => {
         const at = days === null ? null : dayjs(now + days * 864e5);
@@ -225,13 +228,7 @@ run('uçtan uca dilekçe akışı', () => {
 
   it('içerik talepleri: pano, "taleplerim" ve takvim sorguları tüm koleksiyonu süzmekle aynı sonucu verir', async () => {
     const now = dayjs();
-    const base = `http://127.0.0.1:${FIRESTORE_PORT}/v1/projects/${PROJECT}/databases/(default)/documents`;
     const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/contentRequests/${id}`;
-    const commit = async (writes: unknown[]) => {
-      const res = await fetch(`${base}:commit`, { method: 'POST', headers: { Authorization: 'Bearer owner' }, body: JSON.stringify({ writes }) });
-      if (!res.ok) throw new Error(await res.text());
-    };
-    const text = (v: string | null) => (v === null ? { nullValue: null } : { stringValue: v });
     const day = (n: number | null) => (n === null ? null : now.add(n, 'day').format('YYYY-MM-DD'));
     const dates: [number | null, number | null][] = [[null, null], [null, 0], [0, null], [0, 200], [200, 0], [-200, 1], [1, -200], [null, -200]];
     const seeds = Object.keys(CONTENT_STATUS).flatMap((status, i) =>
@@ -296,6 +293,68 @@ run('uçtan uca dilekçe akışı', () => {
       }
     } finally {
       await commit(seeds.map((s) => ({ delete: name(s.id) })));
+    }
+  });
+
+  it('seçimler: işlem bekleyen eski seçim ilk sayfada görünür, tamamı yüklenince sıra ve kayıtlar aynıdır', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/elections/${id}`;
+    const statuses = ['applied', 'cancelled', 'applied', 'applied', 'cancelled', 'applied', 'draft', 'nominations', 'voting', 'completed', 'applied'];
+    const seeds = statuses.map((status, i) => ({ id: `el-${i}`, status, createdAt: { timestampValue: dayjs().subtract(i, 'day').toISOString() } }));
+    await commit(seeds.map((e) => ({ update: { name: name(e.id), fields: { status: text(e.status), title: text(e.id), createdAt: e.createdAt } } })));
+    try {
+      await as('baskan');
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as Election) }));
+      const open = await rowsOf(query(collection(db, 'elections'), ...openElectionConstraints()));
+      const read = async (pages: number) => pageWindow(await rowsOf(pagedQuery('elections', [orderBy('createdAt', 'desc')], pages, 4)), pages, 4);
+      const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+      const first = await read(1);
+      expect(first.hasMore).toBe(true);
+      expect(ids(electionRows(first.items, open))).toEqual(['el-6', 'el-7', 'el-8', 'el-9', 'el-0', 'el-1', 'el-2', 'el-3']);
+      const last = await read(3);
+      expect(last.hasMore).toBe(false);
+      expect(ids(electionRows(last.items, open))).toEqual(ids(seeds));
+    } finally {
+      await commit(seeds.map((e) => ({ delete: name(e.id) })));
+    }
+  });
+
+  it('sekreterlik defteri: sunucu filtreleri eski süzgeçle aynı sonucu verir, yetkisiz kişi okuyamaz', async () => {
+    const name = (id: string) => `projects/${PROJECT}/databases/(default)/documents/secretaryLedger/${id}`;
+    const kinds = ['meeting', 'incoming', 'note'];
+    const units = ['branch', 'cs'];
+    const seeds = Array.from({ length: 24 }, (_, i) => ({
+      id: `lg-${i}`,
+      kind: kinds[i % 3],
+      unitId: units[Math.floor(i / 3) % 2],
+      date: dayjs('2026-01-01').add((i * 7) % 24, 'day').format('YYYY-MM-DD'),
+      title: i % 4 ? `Kayıt ${i}` : `İÇERİK ${i}`,
+      referenceNo: `S-${i}`,
+      summary: i % 5 ? '' : 'Özel IŞIK notu',
+    }));
+    await commit(seeds.map(({ id, ...f }) => ({ update: { name: name(id), fields: Object.fromEntries(Object.entries(f).map(([k, v]) => [k, text(v)])) } })));
+    try {
+      await as('gs');
+      const rowsOf = async (q: Parameters<typeof getDocs>[0]) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...(d.data() as SecretaryLedgerEntry) }));
+      const everything = await rowsOf(query(collection(db, 'secretaryLedger'), orderBy('date', 'desc')));
+      expect(everything.length).toBe(seeds.length);
+      for (const kind of [null, ...kinds]) {
+        for (const unit of [null, ...units]) {
+          const constraints = ledgerConstraints(kind, unit);
+          let pages = 1;
+          let win = pageWindow(await rowsOf(pagedQuery('secretaryLedger', constraints, pages, 3)), pages, 3);
+          while (win.hasMore) win = pageWindow(await rowsOf(pagedQuery('secretaryLedger', constraints, ++pages, 3)), pages, 3);
+          for (const needle of ['', 'içerik', 'ışık', 's-1']) {
+            // Sayfalamadan önceki ekranın süzgeci.
+            const legacy = everything.filter((e) => (!kind || e.kind === kind) && (!unit || e.unitId === unit)
+              && (!needle || `${e.title} ${e.referenceNo} ${e.summary}`.toLocaleLowerCase('tr').includes(needle)));
+            expect(win.items.filter((e) => ledgerMatches(e, needle)).map((e) => e.id), `${kind}/${unit}/${needle}`).toEqual(legacy.map((e) => e.id));
+          }
+        }
+      }
+      await as('uye');
+      await expect(getDocs(pagedQuery('secretaryLedger', ledgerConstraints(null, null), 1))).rejects.toThrow();
+    } finally {
+      await commit(seeds.map((e) => ({ delete: name(e.id) })));
     }
   });
 

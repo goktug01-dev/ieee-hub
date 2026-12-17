@@ -511,6 +511,7 @@ export const MANUAL: ManualSection[] = [
       '“Adaylıkları kapat, oylamaya geç” deyin.',
       'Oylamadan sonra oy hakkı olan, kullanılan, boş ve geçersiz oy sayılarını, adayların oylarını, divan ve katip bilgisini ve tutanak bağlantısını girin.',
       '“Sayımı doğrula ve sonucu kesinleştir” deyin; kazananlar görev atamalarına işlenir, isterseniz eski görevliler sonlandırılır.',
+      'Liste en yeni 25 seçimle açılır; eskiler için “Daha fazla yükle” deyin. Süren ve sonucu görevlere işlenmemiş seçimler eski olsa da listede görünür.',
     ],
     tips: ['Eşitlik veya ikinci tur durumunu “Eşitlik / ikinci tur açıklaması” alanına yazın.'],
   },
@@ -578,6 +579,7 @@ export const MANUAL: ManualSection[] = [
     steps: [
       '“Yeni kayıt” deyin; kayıt türü, tarih, karar / evrak sayısı, konu, birim ve açıklamayı girin.',
       'Varsa katılanları, takip tarihini ve Drive bağlantısını ekleyip “Kaydet” deyin.',
+      'Defter en yeni tarihli 25 kayıtla açılır; eskiler için “Daha fazla yükle” deyin. Tür ve birim filtreleri ile arama kutusu yüklenmemiş kayıtlarda da çalışır.',
     ],
   },
   {

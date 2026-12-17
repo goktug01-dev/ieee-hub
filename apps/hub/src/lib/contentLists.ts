@@ -1,7 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import { or, orderBy, where, type QueryConstraint } from 'firebase/firestore';
 import { unitsWithPermission } from './access';
-import type { ListConstraint } from './hooks';
+import { withPinned, type ListConstraint } from './hooks';
 import type { ContentRequest, ContentStatus } from './opsTypes';
 import type { Access, WithId } from './types';
 
@@ -34,8 +34,7 @@ export function myContentConstraints(uid: string, units: string[] | null): ListC
 
 /** Sayfalı listenin başına, henüz yüklenmemiş olsa da kişinin birim onayını bekleyen talepleri ekler. */
 export function withAwaiting(paged: WithId<ContentRequest>[], awaiting: WithId<ContentRequest>[], units: string[] | null): WithId<ContentRequest>[] {
-  const loaded = new Set(paged.map((r) => r.id));
-  return [...awaiting.filter((r) => !loaded.has(r.id) && (units === null || units.includes(r.requestingUnitId))), ...paged];
+  return withPinned(paged, units === null ? awaiting : awaiting.filter((r) => units.includes(r.requestingUnitId)));
 }
 
 /** Takvim ızgarasındaki 42 gün için `field` tarihine göre aday kayıtlar (iki uçta birer gün pay). */

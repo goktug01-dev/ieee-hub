@@ -144,6 +144,12 @@ function windowSize(pages: number, pageSize: number): number {
   return Math.max(1, Math.floor(pages)) * Math.max(1, Math.floor(pageSize));
 }
 
+/** Sayfalamanın gizlememesi gereken kayıtları (`pinned`), henüz yüklenmemişlerse listenin başına ekler. */
+export function withPinned<T extends { id: string }>(items: T[], pinned: T[]): T[] {
+  const loaded = new Set(items.map((x) => x.id));
+  return [...pinned.filter((x) => !loaded.has(x.id)), ...items];
+}
+
 export interface PagedState<T> extends State<WithId<T>[]> {
   /** Sunucuda gösterilenden fazla kayıt var. */
   hasMore: boolean;

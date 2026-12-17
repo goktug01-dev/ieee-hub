@@ -42,7 +42,7 @@ Bu iki sayfa liste göstermiyor, toplu hesaplama yapıyor. Bu yüzden "daha fazl
 
 Kullanıcının göz gezdirdiği listeler:
 
-> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage` ve `AssetsPage` bağlandı. Kalan: 8 liste.**
+> **Durum (2026-12-17): `AssignmentsPage`, `MembersPage`, `EventsPage`, `ContentPage`, `AssetsPage`, `ElectionsPage` ve `SecretaryLedgerPage` bağlandı. Kalan: 6 liste.**
 >
 > `AssignmentsPage`:
 > - Dönem/birim/rol/durum filtreleri sunucu sorgusuna taşındı. "Ara…" kutusu yalnız yüklenmiş kayıtlarda arar.
@@ -65,6 +65,13 @@ Kullanıcının göz gezdirdiği listeler:
 > `AssetsPage`:
 > - Durum filtresi sunucuda, sayaçlar `countDocs` ile. Arama ve CSV seçili durumdaki tüm kayıtları kapsar; bunlar yalnız arama yapılınca veya CSV'ye tıklanınca okunur. İndeks: `status + updatedAt`.
 > - QR etiketi bağlantısı (`?varlik=`) kaydı doğrudan okur; kayıt ilk sayfada olmasa da açılır.
+>
+> `ElectionsPage`:
+> - Liste `createdAt` ile sayfalanır. İşlem bekleyen seçimler ("Sonuçlandı" dahil, "Görevlere işlendi" ve "İptal edildi" hariç) ayrı sorguyla her zaman listededir. Yeni indeks gerekmez.
+>
+> `SecretaryLedgerPage`:
+> - Tür ve birim filtresi sunucuda, sıralama kayıt tarihine göre. Arama, filtreye uyan tüm kayıtları yalnız arama kutusu doluyken okur. 3 `secretaryLedger` indeksi eklendi.
+> - Sorgular ve seçim sabitlemesi `lib/recordLists.ts` içindedir.
 >
 > Genel:
 > - Ortak liste altı `components/ui.tsx` içindeki `LoadMore` bileşenidir.

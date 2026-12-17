@@ -5,12 +5,13 @@ import { addDoc, collection, orderBy, serverTimestamp } from 'firebase/firestore
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../../auth/AuthContext';
-import { EmptyState, PageHeader, SectionLoader, notifyError } from '../../components/ui';
+import { EmptyState, ErrorAlert, LoadMore, PageHeader, SectionLoader, notifyError } from '../../components/ui';
 import { db } from '../../firebase';
 import { logAudit } from '../../lib/audit';
 import { dateStringToTs, fmtDate } from '../../lib/format';
-import { useCollection } from '../../lib/hooks';
+import { useCollection, usePagedCollection } from '../../lib/hooks';
 import { useOrg } from '../../lib/org';
+import { electionRows, openElectionConstraints } from '../../lib/recordLists';
 import type { Election, ElectionStatus } from '../../lib/types';
 
 export const ELECTION_STATUS: Record<ElectionStatus, { label: string; color: string }> = {
@@ -26,7 +27,11 @@ export function ElectionsPage() {
   const { user, orgSettings } = useAuth();
   const { terms } = useOrg();
   const navigate = useNavigate();
-  const list = useCollection<Election>('elections', [orderBy('createdAt', 'desc')], 'elections');
+  const list = usePagedCollection<Election>('elections', [orderBy('createdAt', 'desc')], 'elections');
+  // İşlem bekleyen eski bir seçim ilk sayfaya sığmasa da görünmelidir.
+  const pending = useCollection<Election>('elections', openElectionConstraints(), 'elections-open');
+  const rows = electionRows(list.data, pending.data);
+  const error = list.error ?? pending.error;
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: '', termId: orgSettings.activeTermId as string | null, date: null as string | null, description: '' });
   const [busy, setBusy] = useState(false);
@@ -78,13 +83,14 @@ export function ElectionsPage() {
           </Button>
         }
       />
-      {list.loading ? (
+      <ErrorAlert error={error} />
+      {list.loading || pending.loading ? (
         <SectionLoader />
-      ) : list.data.length === 0 ? (
-        <EmptyState title="Henüz seçim kaydı yok" description="Örn. '2026-2027 Olağan Genel Kurul' veya 'CS Komite Başkanlığı Seçimi'." />
+      ) : rows.length === 0 ? (
+        !error && <EmptyState title="Henüz seçim kaydı yok" description="Örn. '2026-2027 Olağan Genel Kurul' veya 'CS Komite Başkanlığı Seçimi'." />
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-          {list.data.map((e) => (
+          {rows.map((e) => (
             <Card key={e.id} component={Link} to={`/yonetim/secimler/${e.id}`} style={{ textDecoration: 'none' }}>
               <Group justify="space-between" mb={6}>
                 <Badge color={ELECTION_STATUS[e.status].color}>{ELECTION_STATUS[e.status].label}</Badge>
@@ -100,6 +106,7 @@ export function ElectionsPage() {
           ))}
         </SimpleGrid>
       )}
+      {rows.length > 0 && <LoadMore list={list}>{rows.length} seçim gösteriliyor</LoadMore>}
 
       <Modal opened={open} onClose={() => setOpen(false)} title="Yeni seçim">
         <Stack>
